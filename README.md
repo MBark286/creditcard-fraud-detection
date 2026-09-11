@@ -1,6 +1,91 @@
 # Credit Card Fraud Detection
 
-Fraud detection system for credit card transactions using XGBoost
-classification, served through a REST API with a web interface.
+Credit card fraud detection: an XGBoost classifier trained on the [Kaggle
+Credit Card Fraud dataset](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud),
+served through a FastAPI REST API with a single-page web UI for single,
+batch (CSV upload), and synthetic-data workflows.
 
-Work in progress.
+![ROC curve](artifacts/roc_curve.png)
+
+## Architecture
+
+```
+src/
+├── api/        FastAPI app, routes, request/response schemas, DI
+├── core/       Settings (pydantic-settings) and logging (loguru)
+├── models/     Training pipeline: split, scaling, training, evaluation
+└── services/   Inference logic and synthetic data generation
+scripts/        CLI entry point for training
+static/         Frontend (single HTML file, no build step)
+artifacts/      Trained model, scaler, feature names, metrics (tracked in git)
+```
+
+The model artifacts committed in `artifacts/` let the API run out of the box
+without retraining. The raw dataset (`creditcard.csv`, ~150MB, third-party)
+is **not** included — see below to fetch it.
+
+## Setup
+
+Requires Python 3.11/3.12 and [Poetry](https://python-poetry.org/).
+
+```bash
+poetry install
+```
+
+## Running the API
+
+```bash
+poetry run uvicorn src.api.app:app --reload
+```
+
+Open http://localhost:8000 for the web UI, or http://localhost:8000/docs
+for the interactive API docs.
+
+### Endpoints
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/health` | GET | Model status + current metrics |
+| `/api/predict/single` | POST | Predict fraud for one transaction (29 space/comma-separated features: V1-V28, Amount) |
+| `/api/predict/batch` | POST | Predict fraud for a CSV file (multipart upload, columns: V1-V28, Amount) |
+| `/api/generate/csv` | POST | Generate a synthetic transaction dataset |
+
+## Retraining the model
+
+1. Download `creditcard.csv` from Kaggle and place it at `artifacts/creditcard.csv`.
+2. Run the training pipeline:
+
+```bash
+poetry run python scripts/train_pipeline.py --data artifacts/creditcard.csv
+```
+
+This writes `model_data.pkl`, `scaler.pkl`, `feature_names.json`,
+`metrics.json`, and `roc_curve.png` into `artifacts/`. The pipeline:
+
+- Splits the data into train/validation/test (stratified, `Time` column dropped).
+- Scales `Amount` (V1-V28 are already PCA components from the source dataset).
+- Oversamples the training split only with SMOTE (never validation/test).
+- Trains an XGBoost classifier with early stopping on the validation split.
+- Picks the F1-optimal decision threshold on the held-out test split.
+
+## Current model performance
+
+(on the held-out test split, see `artifacts/metrics.json`)
+
+| Metric | Value |
+|---|---|
+| ROC-AUC | 0.964 |
+| Precision | 83.2% |
+| Recall | 80.6% |
+| F1 | 0.819 |
+| Decision threshold | 0.955 |
+
+## Tests
+
+```bash
+poetry run pytest
+```
+
+## License
+
+MIT
