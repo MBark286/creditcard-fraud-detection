@@ -1,0 +1,70 @@
+"""
+Integration tests for the FastAPI app.
+
+These exercise the app through TestClient (lifespan included), loading the
+real artifacts in artifacts/. This is the test that would have caught the
+model/scaler/feature_names format mismatches between the training pipeline
+and the API's loader.
+"""
+import io
+
+import pytest
+from fastapi.testclient import TestClient
+
+from src.api.app import app
+
+
+@pytest.fixture()
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+def test_health_reports_model_loaded(client):
+    response = client.get("/health")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["model_loaded"] is True
+    assert body["scaler_loaded"] is True
+
+
+def test_predict_single_valid_input(client):
+    features = " ".join(["0.1"] * 29)
+    response = client.post("/api/predict/single", json={"features": features})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["prediction"] in (0, 1)
+    assert 0.0 <= body["probability"] <= 1.0
+    assert body["risk_level"] in ("LOW", "MEDIUM", "HIGH")
+
+
+def test_predict_single_wrong_feature_count_returns_400(client):
+    response = client.post("/api/predict/single", json={"features": "1 2 3"})
+    assert response.status_code == 400
+
+
+def test_generate_csv_returns_requested_row_count(client):
+    response = client.post("/api/generate/csv", json={"n_samples": 50, "fraud_rate": 0.2})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total_rows"] == 50
+    assert body["fraud_count"] == 10
+
+
+def test_predict_batch_round_trips_generated_csv(client):
+    gen_response = client.post("/api/generate/csv", json={"n_samples": 30, "fraud_rate": 0.2})
+    csv_content = gen_response.json()["csv_content"]
+
+    files = {"file": ("transactions.csv", io.BytesIO(csv_content.encode()), "text/csv")}
+    response = client.post("/api/predict/batch", files=files)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total_transactions"] == 30
+    assert len(body["all_results"]) == 30
+
+
+def test_predict_batch_rejects_non_csv_upload(client):
+    files = {"file": ("data.txt", io.BytesIO(b"not a csv"), "text/plain")}
+    response = client.post("/api/predict/batch", files=files)
+    assert response.status_code == 400

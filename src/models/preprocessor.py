@@ -1,0 +1,58 @@
+"""
+Data preprocessing for model training.
+"""
+import pandas as pd
+from sklearn.model_selection import train_test_split
+
+from src.core import logger
+
+
+def load_and_split_data(
+    data_path: str,
+    test_size: float = 0.2,
+    val_size: float = 0.1,
+    random_state: int = 42,
+):
+    """
+    Load dataset and create stratified train/validation/test splits.
+
+    The validation split is carved out of the training portion (never
+    from the raw pre-split data) so the test set stays fully held out
+    for the final evaluation.
+
+    Args:
+        data_path: Path to CSV file
+        test_size: Proportion of the full dataset reserved for testing
+        val_size: Proportion of the full dataset reserved for validation
+        random_state: Random seed
+
+    Returns:
+        Tuple (X_train, X_val, X_test, y_train, y_val, y_test)
+    """
+    df = pd.read_csv(data_path)
+
+    logger.info(f"Dataset shape: {df.shape}")
+    logger.info(f"Fraud rate: {df['Class'].mean():.2%}")
+
+    # 'Time' (seconds since the first transaction in the source dump) is an
+    # artifact of this specific dataset, not a generalizable fraud signal,
+    # and isn't part of the V1-V28 + Amount contract the rest of the system
+    # (API schema, frontend, synthetic generator) is built around.
+    X = df.drop(columns=["Class", "Time"], errors="ignore")
+    y = df["Class"]
+
+    X_train_full, X_test, y_train_full, y_test = train_test_split(
+        X, y, test_size=test_size, random_state=random_state, stratify=y,
+    )
+
+    relative_val_size = val_size / (1 - test_size)
+    X_train, X_val, y_train, y_val = train_test_split(
+        X_train_full, y_train_full,
+        test_size=relative_val_size, random_state=random_state, stratify=y_train_full,
+    )
+
+    logger.info(f"Train: {X_train.shape}, Fraud: {y_train.mean():.2%}")
+    logger.info(f"Val:   {X_val.shape}, Fraud: {y_val.mean():.2%}")
+    logger.info(f"Test:  {X_test.shape}, Fraud: {y_test.mean():.2%}")
+
+    return X_train, X_val, X_test, y_train, y_val, y_test

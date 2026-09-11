@@ -1,0 +1,57 @@
+"""
+FastAPI application initialization.
+"""
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+from src.core import logger, settings
+from .dependencies import model_state
+from .endpoints import router
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Application lifespan manager."""
+    logger.info("Starting application...")
+    try:
+        model_state.load_artifacts()
+        logger.success("Application startup complete")
+    except Exception as e:
+        logger.warning(f"Failed to load model artifacts: {e}")
+        logger.info("API running in degraded mode (no model)")
+
+    yield
+    logger.info("Shutting down application...")
+
+app = FastAPI(
+    title=settings.PROJECT_NAME,
+    description=settings.DESCRIPTION,
+    version=settings.VERSION,
+    lifespan=lifespan
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(router)
+
+static_dir = settings.STATIC_DIR
+if static_dir.exists():
+    app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+@app.get("/")
+async def read_index():
+    return FileResponse(settings.STATIC_DIR / "index.html")
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(
+        app,
+        host=settings.API_HOST,
+        port=settings.API_PORT
+    )

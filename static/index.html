@@ -1,0 +1,1073 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fraud Detector - XGBoost</title>
+    <style>
+        :root {
+            --primary: #1e40af;
+            --primary-light: #3b82f6;
+            --success: #059669;
+            --warning: #d97706;
+            --danger: #dc2626;
+            --text: #111827;
+            --light: #f3f4f6;
+            --border: #e5e7eb;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            max-width: 900px;
+            width: 100%;
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-light) 100%);
+            color: white;
+            padding: 40px 30px;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 28px;
+            margin-bottom: 8px;
+        }
+
+        .header p {
+            opacity: 0.95;
+            font-size: 14px;
+        }
+
+        .content {
+            padding: 40px 30px;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 30px;
+            border-bottom: 2px solid var(--border);
+            overflow-x: auto;
+        }
+
+        .tab-btn {
+            padding: 12px 20px;
+            border: none;
+            background: none;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: 500;
+            color: #666;
+            border-bottom: 3px solid transparent;
+            transition: all 0.3s;
+            position: relative;
+            bottom: -2px;
+            white-space: nowrap;
+        }
+
+        .tab-btn.active {
+            color: var(--primary);
+            border-bottom-color: var(--primary);
+        }
+
+        .tab-btn:hover {
+            color: var(--primary);
+        }
+
+        .tab-content {
+            display: none;
+        }
+
+        .tab-content.active {
+            display: block;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 500;
+            color: var(--text);
+            font-size: 14px;
+        }
+
+        input[type="number"],
+        input[type="file"],
+        input[type="text"],
+        textarea,
+        select {
+            width: 100%;
+            padding: 12px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 14px;
+        }
+
+        input[type="number"]:focus,
+        input[type="file"]:focus,
+        input[type="text"]:focus,
+        textarea:focus,
+        select:focus {
+            outline: none;
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+        }
+
+        .features-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+
+        .feature-input {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            font-size: 13px;
+        }
+
+        .feature-input:focus {
+            outline: none;
+            border-color: var(--primary);
+            box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.1);
+        }
+
+        .button {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 8px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+            font-size: 14px;
+        }
+
+        .button-primary {
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-light) 100%);
+            color: white;
+        }
+
+        .button-primary:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px rgba(59, 130, 246, 0.3);
+        }
+
+        .button-primary:active:not(:disabled) {
+            transform: translateY(0);
+        }
+
+        .button-secondary {
+            background: var(--light);
+            color: var(--text);
+            border: 1px solid var(--border);
+        }
+
+        .button-secondary:hover:not(:disabled) {
+            background: #e5e7eb;
+        }
+
+        .button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .button-group {
+            display: flex;
+            gap: 10px;
+            margin-top: 20px;
+            flex-wrap: wrap;
+        }
+
+        .result {
+            margin-top: 30px;
+            padding: 20px;
+            border-radius: 8px;
+            display: none;
+        }
+
+        .result.show {
+            display: block;
+            animation: slideIn 0.4s ease-out;
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .result-success {
+            background: #d1fae5;
+            border: 1px solid #6ee7b7;
+            color: var(--success);
+        }
+
+        .result-danger {
+            background: #fee2e2;
+            border: 1px solid #fca5a5;
+            color: var(--danger);
+        }
+
+        .result-warning {
+            background: #fef3c7;
+            border: 1px solid #fcd34d;
+            color: var(--warning);
+        }
+
+        .result-header {
+            font-size: 18px;
+            font-weight: 600;
+            margin-bottom: 12px;
+        }
+
+        .result-details {
+            font-size: 14px;
+            line-height: 1.6;
+        }
+
+        .score-bar {
+            width: 100%;
+            height: 8px;
+            background: rgba(0, 0, 0, 0.1);
+            border-radius: 4px;
+            margin: 12px 0;
+            overflow: hidden;
+        }
+
+        .score-fill {
+            height: 100%;
+            background: linear-gradient(90deg, var(--success) 0%, var(--warning) 50%, var(--danger) 100%);
+            border-radius: 4px;
+            transition: width 0.5s ease-out;
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 15px;
+            margin-top: 20px;
+        }
+
+        .stat-card {
+            background: var(--light);
+            padding: 15px;
+            border-radius: 8px;
+            text-align: center;
+        }
+
+        .stat-label {
+            font-size: 12px;
+            color: #666;
+            margin-bottom: 8px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .stat-value {
+            font-size: 24px;
+            font-weight: 700;
+            color: var(--text);
+        }
+
+        .file-upload {
+            border: 2px dashed var(--border);
+            border-radius: 8px;
+            padding: 30px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .file-upload:hover {
+            border-color: var(--primary);
+            background: rgba(59, 130, 246, 0.05);
+        }
+
+        .file-upload.dragover {
+            border-color: var(--primary);
+            background: rgba(59, 130, 246, 0.1);
+        }
+
+        .file-upload input {
+            display: none;
+        }
+
+        .batch-results {
+            margin-top: 20px;
+            max-height: 600px;
+            overflow-y: auto;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+        }
+
+        .batch-result-item {
+            padding: 12px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 13px;
+        }
+
+        .batch-result-item:last-child {
+            border-bottom: none;
+        }
+
+        .badge {
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-weight: 600;
+            font-size: 12px;
+            text-transform: uppercase;
+        }
+
+        .badge-success {
+            background: #d1fae5;
+            color: var(--success);
+        }
+
+        .badge-danger {
+            background: #fee2e2;
+            color: var(--danger);
+        }
+
+        .badge-warning {
+            background: #fef3c7;
+            color: var(--warning);
+        }
+
+        .info-box {
+            background: #eff6ff;
+            border: 1px solid #bfdbfe;
+            color: #1e40af;
+            padding: 15px;
+            border-radius: 8px;
+            font-size: 13px;
+            line-height: 1.6;
+            margin-bottom: 20px;
+        }
+
+        .error-box {
+            background: #fee2e2;
+            border: 1px solid #fca5a5;
+            color: var(--danger);
+            padding: 15px;
+            border-radius: 8px;
+            font-size: 13px;
+            margin-bottom: 20px;
+            display: none;
+        }
+
+        .error-box.show {
+            display: block;
+        }
+
+        .csv-preview {
+            background: var(--light);
+            padding: 15px;
+            border-radius: 8px;
+            margin-top: 15px;
+            font-family: monospace;
+            font-size: 12px;
+            max-height: 200px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+
+        @media (max-width: 600px) {
+            .content {
+                padding: 20px;
+            }
+
+            .header {
+                padding: 30px 20px;
+            }
+
+            .header h1 {
+                font-size: 24px;
+            }
+
+            .features-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+
+            .button-group {
+                flex-direction: column;
+            }
+
+            .button {
+                width: 100%;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Fraud Detector</h1>
+            <p>Advanced Credit Card Fraud Detection powered by XGBoost</p>
+        </div>
+
+        <div class="content">
+            <div class="tabs">
+                <button class="tab-btn active" onclick="switchTab(event, 'single')">Single Transaction</button>
+                <button class="tab-btn" onclick="switchTab(event, 'batch')">Batch Processing</button>
+                <button class="tab-btn" onclick="switchTab(event, 'generate')">Generate CSV</button>
+                <button class="tab-btn" onclick="switchTab(event, 'help')">How It Works</button>
+            </div>
+
+            <!-- TAB 1: SINGLE TRANSACTION -->
+            <div id="single" class="tab-content active">
+                <div class="info-box">
+                    <strong>Single Transaction Analysis</strong><br>
+                    Enter transaction features (V1-V28) and amount to get instant fraud probability.
+                </div>
+
+                <div class="form-group">
+                    <label>Transaction Features (V1-V28)</label>
+                    <div class="features-grid" id="featuresGrid"></div>
+                </div>
+
+                <div class="form-group">
+                    <label for="amountInput">Amount ($)</label>
+                    <input type="number" id="amountInput" placeholder="0.00" step="0.01" min="0">
+                </div>
+
+                <div class="button-group">
+                    <button class="button button-primary" onclick="analyzeSingle()">Analyze</button>
+                    <button class="button button-secondary" onclick="generateRandomSample()">Random Sample</button>
+                    <button class="button button-secondary" onclick="generateFraudSample()">Fraud Pattern</button>
+                    <button class="button button-secondary" onclick="generateNormalSample()">Normal Pattern</button>
+                </div>
+
+                <div id="singleResult" class="result"></div>
+            </div>
+
+            <!-- TAB 2: BATCH PROCESSING -->
+            <div id="batch" class="tab-content">
+                <div class="info-box">
+                    <strong>Batch File Processing</strong><br>
+                    Upload a CSV with 29 columns (V1-V28 + Amount). Supports both with/without headers.
+                </div>
+
+                <div class="form-group">
+                    <label>Upload CSV File</label>
+                    <div id="batchFileName" style="display:none; background: #e3f2fd; padding: 10px; margin-bottom: 10px; border-radius: 6px; color: #1e40af; font-size: 13px; font-weight: 500;"></div>
+                    <div class="file-upload" id="fileUpload" onclick="document.getElementById('csvFile').click()">
+                        <div>Click to select or drag & drop CSV file</div>
+                        <input type="file" id="csvFile" accept=".csv" onchange="handleFileSelect(event)">
+                    </div>
+                </div>
+
+                <div class="button-group">
+                    <button class="button button-primary" id="batchUploadBtn" onclick="processBatchFile()" style="display:none;">Process CSV</button>
+                </div>
+
+                <div id="batchResult" class="result"></div>
+            </div>
+
+            <!-- TAB 3: GENERATE CSV -->
+            <div id="generate" class="tab-content">
+                <div class="info-box">
+                    <strong>Generate Synthetic CSV Data</strong><br>
+                    Create test datasets with realistic fraud patterns. Download as CSV.
+                </div>
+
+                <div class="form-group">
+                    <label for="numSamples">Number of Samples</label>
+                    <input type="number" id="numSamples" placeholder="1000" min="10" max="100000" value="1000">
+                </div>
+
+                <div class="form-group">
+                    <label for="fraudRate">Fraud Rate (%)</label>
+                    <input type="number" id="fraudRate" placeholder="10" min="0.1" max="100" step="0.1" value="10">
+                </div>
+
+                <div class="button-group">
+                    <button class="button button-primary" onclick="generateCSV()">Generate & Download</button>
+                </div>
+
+                <div id="generateResult" class="result"></div>
+                <div id="csvPreview" class="csv-preview" style="display:none;"></div>
+            </div>
+
+            <!-- TAB 4: HELP -->
+            <div id="help" class="tab-content">
+                <div style="line-height: 1.8; color: #555; font-size: 14px;">
+                    <h3 style="color: var(--text); margin-bottom: 15px;">How the Model Works</h3>
+                    <p style="margin-bottom: 12px;">
+                        <strong>Algorithm:</strong> XGBoost (eXtreme Gradient Boosting) - A powerful ensemble learning method.
+                    </p>
+                    <p style="margin-bottom: 12px;">
+                        <strong>Training Data:</strong> 284,807 real credit card transactions with 0.17% fraud rate.
+                    </p>
+                    <p style="margin-bottom: 12px;">
+                        <strong>Performance:</strong>
+                    </p>
+                    <ul style="margin-left: 20px; margin-bottom: 12px;">
+                        <li>Precision: <span id="infoPrecision">-</span> (of flagged transactions, this share are truly fraudulent)</li>
+                        <li>Recall: <span id="infoRecall">-</span> (catches this share of actual frauds)</li>
+                        <li>ROC-AUC: <span id="infoRocAuc">-</span> (discrimination ability)</li>
+                    </ul>
+                    <p style="margin-bottom: 12px;">
+                        <strong>Features:</strong> The model analyzes 28 PCA-transformed features + transaction amount to detect unusual patterns.
+                    </p>
+                    <p style="margin-bottom: 12px;">
+                        <strong>Decision Threshold:</strong> <span id="infoThreshold">-</span> - the score above which a transaction is flagged as fraud, chosen to maximize F1 on the test set.
+                    </p>
+                    <h3 style="color: var(--text); margin: 25px 0 15px;">Risk Levels</h3>
+                    <p style="margin-bottom: 12px; color: var(--text-secondary, #666); font-size: 0.9em;">
+                        Risk bands are relative to the decision threshold above, not fixed scores.
+                    </p>
+                    <ul style="margin-left: 20px; margin-bottom: 20px;">
+                        <li><span class="badge badge-success">LOW</span> Score below <span id="infoThresholdLow">-</span> (Legitimate transaction)</li>
+                        <li><span class="badge badge-warning">MEDIUM</span> Score <span id="infoThresholdLow2">-</span> - <span id="infoThresholdHigh">-</span> (Suspicious, review recommended)</li>
+                        <li><span class="badge badge-danger">HIGH</span> Score <span id="infoThresholdHigh2">-</span> - 1.00 (Likely fraudulent, block transaction)</li>
+                    </ul>
+                </div>
+            </div>
+
+            <div id="errorBox" class="error-box"></div>
+        </div>
+    </div>
+
+    <script>
+        // ===== INITIALIZATION =====
+        function initializeApp() {
+            generateFeatureInputs();
+            setupDragDrop();
+            loadModelInfo();
+        }
+
+        async function loadModelInfo() {
+            try {
+                const response = await fetch('/health');
+                const health = await response.json();
+
+                const pct = (x) => x != null ? `${(x * 100).toFixed(1)}%` : 'n/a';
+                const setText = (id, text) => {
+                    const el = document.getElementById(id);
+                    if (el) el.textContent = text;
+                };
+
+                setText('infoPrecision', pct(health.precision));
+                setText('infoRecall', pct(health.recall));
+                setText('infoRocAuc', health.roc_auc != null ? health.roc_auc.toFixed(3) : 'n/a');
+                if (health.threshold != null) {
+                    const threshold = health.threshold;
+                    const mediumFloor = threshold * 0.5; // must match MEDIUM_RISK_RATIO in src/core/config.py
+                    setText('infoThreshold', threshold.toFixed(4));
+                    setText('infoThresholdLow', mediumFloor.toFixed(2));
+                    setText('infoThresholdLow2', mediumFloor.toFixed(2));
+                    setText('infoThresholdHigh', threshold.toFixed(2));
+                    setText('infoThresholdHigh2', threshold.toFixed(2));
+                }
+            } catch (error) {
+                console.warn('Could not load model info:', error);
+            }
+        }
+
+        function generateFeatureInputs() {
+            const grid = document.getElementById('featuresGrid');
+            for (let i = 1; i <= 28; i++) {
+                const input = document.createElement('input');
+                input.type = 'number';
+                input.id = `v${i}`;
+                input.placeholder = `V${i}`;
+                input.className = 'feature-input';
+                input.value = '0';
+                grid.appendChild(input);
+            }
+        }
+
+        function setupDragDrop() {
+            const upload = document.getElementById('fileUpload');
+            ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+                upload.addEventListener(eventName, preventDefaults, false);
+            });
+
+            function preventDefaults(e) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+
+            ['dragenter', 'dragover'].forEach(eventName => {
+                upload.addEventListener(eventName, () => {
+                    upload.classList.add('dragover');
+                });
+            });
+
+            ['dragleave', 'drop'].forEach(eventName => {
+                upload.addEventListener(eventName, () => {
+                    upload.classList.remove('dragover');
+                });
+            });
+
+            upload.addEventListener('drop', (e) => {
+                const files = e.dataTransfer.files;
+                if (files.length > 0) {
+                    document.getElementById('csvFile').files = files;
+                    handleFileSelect({ target: { files } });
+                }
+            });
+        }
+
+        // ===== TAB SWITCHING =====
+        function switchTab(event, tabName) {
+            document.querySelectorAll('.tab-content').forEach(tab => {
+                tab.classList.remove('active');
+            });
+
+            document.querySelectorAll('.tab-btn').forEach(btn => {
+                btn.classList.remove('active');
+            });
+
+            document.getElementById(tabName).classList.add('active');
+            event.target.classList.add('active');
+        }
+
+        // ===== SINGLE TRANSACTION ANALYSIS =====
+        async function analyzeSingle() {
+            try {
+                const features = [];
+                for (let i = 1; i <= 28; i++) {
+                    const value = parseFloat(document.getElementById(`v${i}`).value);
+                    if (isNaN(value)) {
+                        throw new Error(`Invalid value for V${i}`);
+                    }
+                    features.push(value);
+                }
+
+                const amount = parseFloat(document.getElementById('amountInput').value);
+                if (isNaN(amount) || amount < 0) {
+                    throw new Error('Invalid amount');
+                }
+
+                features.push(amount);
+                
+                const buttons = document.querySelectorAll('#single .button-primary');
+                buttons.forEach(btn => btn.disabled = true);
+
+                const response = await fetch('/api/predict/single', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        features: features.join(', ')
+                    })
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.detail || 'Backend error');
+                }
+
+                const prediction = await response.json();
+                displaySingleResult(prediction);
+                
+            } catch (error) {
+                showError(error.message);
+            } finally {
+                const buttons = document.querySelectorAll('#single .button-primary');
+                buttons.forEach(btn => btn.disabled = false);
+            }
+        }
+
+        function displaySingleResult(prediction) {
+            const resultDiv = document.getElementById('singleResult');
+            const { probability, prediction: pred, risk_level, threshold } = prediction;
+
+            const riskColor = risk_level === 'HIGH' ? 'danger' : risk_level === 'MEDIUM' ? 'warning' : 'success';
+            const resultText = pred === 1 ? 'FRAUD' : 'LEGITIMATE';
+            const decision = pred === 1 ? 'BLOCK' : 'ALLOW';
+
+            resultDiv.innerHTML = `
+                <div class="result-header">
+                    ${resultText}
+                </div>
+                <div class="result-details">
+                    <strong>Fraud Probability:</strong> ${(probability * 100).toFixed(2)}%
+                </div>
+                <div class="score-bar">
+                    <div class="score-fill" style="width: ${probability * 100}%"></div>
+                </div>
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-label">Risk Level</div>
+                        <div class="stat-value">${risk_level}</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-label">Threshold</div>
+                        <div class="stat-value">${threshold.toFixed(4)}</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-label">Decision</div>
+                        <div class="stat-value">${decision}</div>
+                    </div>
+                </div>
+            `;
+
+            resultDiv.className = `result show result-${riskColor}`;
+        }
+
+        function generateRandomSample() {
+            for (let i = 1; i <= 28; i++) {
+                document.getElementById(`v${i}`).value = (Math.random() * 4 - 2).toFixed(4);
+            }
+            document.getElementById('amountInput').value = (Math.random() * 500).toFixed(2);
+        }
+
+        function generateFraudSample() {
+            document.getElementById('v14').value = (-10 + (Math.random() - 0.5) * 4).toFixed(4);
+            document.getElementById('v12').value = (-8 + (Math.random() - 0.5) * 3).toFixed(4);
+            document.getElementById('v4').value = (6 + (Math.random() - 0.5) * 3).toFixed(4);
+            document.getElementById('v10').value = (-5 + (Math.random() - 0.5) * 3).toFixed(4);
+            
+            for (let i = 1; i <= 28; i++) {
+                if (![4, 10, 12, 14].includes(i)) {
+                    document.getElementById(`v${i}`).value = (Math.random() * 2 - 1).toFixed(4);
+                }
+            }
+            
+            document.getElementById('amountInput').value = (100 + Math.random() * 1900).toFixed(2);
+        }
+
+        function generateNormalSample() {
+            for (let i = 1; i <= 28; i++) {
+                document.getElementById(`v${i}`).value = (Math.random() * 2 - 1).toFixed(4);
+            }
+            
+            document.getElementById('amountInput').value = (Math.random() * 100).toFixed(2);
+        }
+
+        // ===== BATCH PROCESSING - COMPLETE WITH PAGINATION =====
+        let batchResults = [];
+        let currentBatchPage = 0;
+        let batchPageSize = 25;
+
+        function handleFileSelect(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const fileName = document.getElementById('batchFileName');
+            if (fileName) {
+                fileName.textContent = `📄 Selected: ${file.name}`;
+                fileName.style.display = 'block';
+            }
+
+            document.getElementById('batchResult').innerHTML = '';
+            
+            const processBtn = document.getElementById('batchUploadBtn');
+            if (processBtn) {
+                processBtn.style.display = 'block';
+            }
+
+            batchResults = [];
+            currentBatchPage = 0;
+            batchPageSize = 25;
+        }
+
+        async function processBatchFile() {
+            const file = document.getElementById('csvFile').files[0];
+            if (!file) {
+                showError('Please select a CSV file first');
+                return;
+            }
+
+            try {
+                const formData = new FormData();
+                formData.append('file', file);
+                
+                const button = document.getElementById('batchUploadBtn');
+                if (button) button.disabled = true;
+
+                const resultDiv = document.getElementById('batchResult');
+                resultDiv.innerHTML = '<div style="text-align:center; padding: 20px;">⏳ Processing file...</div>';
+                resultDiv.classList.add('show');
+
+                const response = await fetch('/api/predict/batch', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.detail || 'Backend error');
+                }
+
+                const result = await response.json();
+                displayBatchResults(result);
+                
+            } catch (error) {
+                showError(error.message);
+            } finally {
+                const button = document.getElementById('batchUploadBtn');
+                if (button) button.disabled = false;
+            }
+        }
+
+        function displayBatchResults(data) {
+            batchResults = data.all_results || data.results_preview || [];
+            batchResults.sort((a, b) => b.probability - a.probability);
+            
+            currentBatchPage = 0;
+            batchPageSize = 25;
+            
+            renderBatchPage(data);
+        }
+
+        function changeBatchPageSize(newSize) {
+            batchPageSize = parseInt(newSize);
+            currentBatchPage = 0;
+            
+            const summaryData = {
+                total_transactions: batchResults.length,
+                fraud_detected: batchResults.filter(r => r.prediction === 1).length,
+                fraud_rate: `${(100 * batchResults.filter(r => r.prediction === 1).length / batchResults.length).toFixed(2)}%`
+            };
+            
+            renderBatchPage(summaryData);
+        }
+
+        function renderBatchPage(summaryData) {
+            const resultDiv = document.getElementById('batchResult');
+            
+            const startIdx = currentBatchPage * batchPageSize;
+            const endIdx = startIdx + batchPageSize;
+            const pageResults = batchResults.slice(startIdx, endIdx);
+            
+            const totalPages = Math.ceil(batchResults.length / batchPageSize);
+            const currentPage = currentBatchPage + 1;
+
+            let html = `
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-label">Total Transactions</div>
+                        <div class="stat-value">${summaryData.total_transactions}</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-label">Fraud Detected</div>
+                        <div class="stat-value" style="color: var(--danger);">${summaryData.fraud_detected}</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-label">Fraud Rate</div>
+                        <div class="stat-value">${summaryData.fraud_rate}</div>
+                    </div>
+                </div>
+
+                <div style="background: #f0f4f8; padding: 15px; border-radius: 8px; margin: 15px 0; display: flex; justify-content: space-between; align-items: center; gap: 15px; flex-wrap: wrap;">
+                    <div style="font-size: 13px;">
+                        <strong>Showing ${startIdx + 1} - ${Math.min(endIdx, batchResults.length)} of ${batchResults.length} results</strong>
+                        <br>Sorted by fraud probability (highest first)
+                    </div>
+                    <div style="display: flex; gap: 10px; align-items: center;">
+                        <label for="pageSizeSelect" style="font-size: 13px; font-weight: 500;">Results per page:</label>
+                        <select id="pageSizeSelect" style="width: 80px; padding: 6px; border: 1px solid var(--border); border-radius: 6px;" onchange="changeBatchPageSize(this.value)">
+                            <option value="10" ${batchPageSize === 10 ? 'selected' : ''}>10</option>
+                            <option value="25" ${batchPageSize === 25 ? 'selected' : ''}>25</option>
+                            <option value="50" ${batchPageSize === 50 ? 'selected' : ''}>50</option>
+                            <option value="100" ${batchPageSize === 100 ? 'selected' : ''}>100</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="batch-results">
+                    <div style="padding: 12px; background: rgba(0,0,0,0.05); font-weight: 600; display: grid; grid-template-columns: 60px 1fr 100px 100px; gap: 10px; border-bottom: 2px solid #e0e0e0; font-size: 12px;">
+                        <div>#</div>
+                        <div>Row</div>
+                        <div>Score</div>
+                        <div>Risk</div>
+                    </div>
+            `;
+
+            pageResults.forEach((result, idx) => {
+                const badgeClass = result.risk_level === 'HIGH' ? 'danger' : result.risk_level === 'MEDIUM' ? 'warning' : 'success';
+                const rowNum = startIdx + idx + 1;
+                html += `
+                    <div style="padding: 12px; border-bottom: 1px solid #f0f0f0; display: grid; grid-template-columns: 60px 1fr 100px 100px; gap: 10px; align-items: center; font-size: 13px;">
+                        <div style="font-weight: 600; color: #666;">${rowNum}</div>
+                        <div style="color: #333;">#${result.row}</div>
+                        <div style="font-weight: 500; color: #1e40af;">${(result.probability * 100).toFixed(2)}%</div>
+                        <span class="badge badge-${badgeClass}" style="justify-self: start;">${result.risk_level}</span>
+                    </div>
+                `;
+            });
+
+            html += '</div>';
+
+            html += `
+                <div style="display: flex; gap: 10px; margin-top: 15px; justify-content: center; align-items: center; flex-wrap: wrap;">
+            `;
+            
+            if (currentBatchPage > 0) {
+                html += `<button class="button button-secondary" onclick="previousBatchPage()">← Previous</button>`;
+            }
+
+            html += `
+                <div style="padding: 8px 16px; background: #f0f4f8; border-radius: 6px; font-weight: 500; font-size: 13px;">
+                    Page <strong>${currentPage}</strong> of <strong>${totalPages}</strong>
+                </div>
+            `;
+
+            if ((currentBatchPage + 1) * batchPageSize < batchResults.length) {
+                html += `<button class="button button-secondary" onclick="nextBatchPage()">Next →</button>`;
+            }
+
+            html += '</div>';
+
+            resultDiv.innerHTML = html;
+            resultDiv.className = 'result show';
+        }
+
+        function nextBatchPage() {
+            const totalPages = Math.ceil(batchResults.length / batchPageSize);
+            if ((currentBatchPage + 1) < totalPages) {
+                currentBatchPage++;
+                
+                const summaryData = {
+                    total_transactions: batchResults.length,
+                    fraud_detected: batchResults.filter(r => r.prediction === 1).length,
+                    fraud_rate: `${(100 * batchResults.filter(r => r.prediction === 1).length / batchResults.length).toFixed(2)}%`
+                };
+                
+                renderBatchPage(summaryData);
+                document.getElementById('batchResult').scrollIntoView({ behavior: 'smooth' });
+            }
+        }
+
+        function previousBatchPage() {
+            if (currentBatchPage > 0) {
+                currentBatchPage--;
+                
+                const summaryData = {
+                    total_transactions: batchResults.length,
+                    fraud_detected: batchResults.filter(r => r.prediction === 1).length,
+                    fraud_rate: `${(100 * batchResults.filter(r => r.prediction === 1).length / batchResults.length).toFixed(2)}%`
+                };
+                
+                renderBatchPage(summaryData);
+                document.getElementById('batchResult').scrollIntoView({ behavior: 'smooth' });
+            }
+        }
+
+        // ===== GENERATE CSV =====
+        async function generateCSV() {
+            try {
+                const numSamples = parseInt(document.getElementById('numSamples').value);
+                const fraudRate = parseFloat(document.getElementById('fraudRate').value) / 100;
+
+                if (isNaN(numSamples) || numSamples < 10) {
+                    throw new Error('Samples must be at least 10');
+                }
+                if (isNaN(fraudRate) || fraudRate < 0 || fraudRate > 1) {
+                    throw new Error('Fraud rate must be 0-100%');
+                }
+
+                const button = document.querySelector('#generate .button-primary');
+                button.disabled = true;
+
+                const response = await fetch('/api/generate/csv', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        n_samples: numSamples,
+                        fraud_rate: fraudRate
+                    })
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.detail || 'Backend error');
+                }
+
+                const data = await response.json();
+                
+                showCSVPreview(data.csv_preview);
+                downloadCSV(data.csv_content, `fraud_detection_${numSamples}_${Math.round(fraudRate*100)}pct.csv`);
+                
+                const resultDiv = document.getElementById('generateResult');
+                resultDiv.innerHTML = `
+                    <div class="result-success">
+                        <div class="result-header">CSV Generated Successfully</div>
+                        <div class="result-details">
+                            Generated ${numSamples} transactions with ${Math.round(fraudRate*100)}% fraud rate.<br>
+                            File downloaded automatically.
+                        </div>
+                    </div>
+                `;
+                resultDiv.classList.add('show');
+                
+            } catch (error) {
+                showError(error.message);
+            } finally {
+                const button = document.querySelector('#generate .button-primary');
+                button.disabled = false;
+            }
+        }
+
+        function showCSVPreview(preview) {
+            const previewDiv = document.getElementById('csvPreview');
+            previewDiv.textContent = preview;
+            previewDiv.style.display = 'block';
+        }
+
+        function downloadCSV(csvContent, filename) {
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement('a');
+            const url = URL.createObjectURL(blob);
+            
+            link.setAttribute('href', url);
+            link.setAttribute('download', filename);
+            link.style.visibility = 'hidden';
+            
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
+        // ===== ERROR HANDLING =====
+        function showError(message) {
+            const errorBox = document.getElementById('errorBox');
+            errorBox.textContent = 'Error: ' + message;
+            errorBox.classList.add('show');
+            setTimeout(() => {
+                errorBox.classList.remove('show');
+            }, 5000);
+        }
+
+        // ===== STARTUP =====
+        window.addEventListener('DOMContentLoaded', initializeApp);
+    </script>
+</body>
+</html>
