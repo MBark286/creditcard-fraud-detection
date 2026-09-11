@@ -7,12 +7,13 @@ from io import BytesIO, StringIO
 import pandas as pd
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
-from src.core import logger, settings
+from src.core import logger
 from src.services import FraudPredictor, SmartSyntheticGenerator
 
 from .dependencies import ModelState, get_model_state
 from .schemas import (
     BatchPredictionResponse,
+    BatchResult,
     GenerateRequest,
     GenerateResponse,
     HealthResponse,
@@ -44,6 +45,7 @@ async def predict_single(request: PredictionRequest, state: ModelState = Depends
     """Predict fraud for a single transaction."""
     if not state.is_loaded:
         raise HTTPException(status_code=503, detail="Model not loaded")
+    assert state.feature_names is not None  # guaranteed by is_loaded
 
     try:
         features_array = FraudPredictor.parse_features(request.features)
@@ -52,10 +54,10 @@ async def predict_single(request: PredictionRequest, state: ModelState = Depends
         )
         return PredictionResponse(**result)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         logger.exception("Prediction failed")
-        raise HTTPException(status_code=500, detail=f"Prediction error: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Prediction error: {e}") from e
 
 
 @router.post("/api/predict/batch", response_model=BatchPredictionResponse)
@@ -66,6 +68,7 @@ async def predict_batch(
     """Predict fraud for a CSV file of transactions (columns: V1-V28, Amount)."""
     if not state.is_loaded:
         raise HTTPException(status_code=503, detail="Model not loaded")
+    assert state.feature_names is not None  # guaranteed by is_loaded
 
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="Please upload a .csv file")
@@ -74,11 +77,12 @@ async def predict_batch(
         raw = await file.read()
         df = pd.read_csv(BytesIO(raw))
 
-        results = FraudPredictor.predict_batch(
+        raw_results = FraudPredictor.predict_batch(
             df, state.model, state.scaler, state.feature_names, state.threshold
         )
+        results = [BatchResult(**r) for r in raw_results]
 
-        fraud_count = sum(r["prediction"] for r in results)
+        fraud_count = sum(r.prediction for r in results)
         total = len(results)
 
         return BatchPredictionResponse(
@@ -89,12 +93,12 @@ async def predict_batch(
             all_results=results,
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except pd.errors.ParserError as e:
-        raise HTTPException(status_code=400, detail=f"Invalid CSV: {e}")
+        raise HTTPException(status_code=400, detail=f"Invalid CSV: {e}") from e
     except Exception as e:
         logger.exception("Batch prediction failed")
-        raise HTTPException(status_code=500, detail=f"Batch prediction error: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Batch prediction error: {e}") from e
 
 
 @router.post("/api/generate/csv", response_model=GenerateResponse)
@@ -124,4 +128,4 @@ async def generate_csv(request: GenerateRequest):
             normal_count=normal_count
         )
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e

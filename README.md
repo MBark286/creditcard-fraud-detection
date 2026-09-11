@@ -1,5 +1,7 @@
 # Credit Card Fraud Detection
 
+[![CI](https://github.com/MBark286/creditcard-fraud-detection/actions/workflows/ci.yml/badge.svg)](https://github.com/MBark286/creditcard-fraud-detection/actions/workflows/ci.yml)
+
 Credit card fraud detection: an XGBoost classifier trained on the [Kaggle
 Credit Card Fraud dataset](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud),
 served through a FastAPI REST API with a single-page web UI for single,
@@ -80,11 +82,15 @@ This writes `model_data.pkl`, `scaler.pkl`, `feature_names.json`,
 | F1 | 0.819 |
 | Decision threshold | 0.955 |
 
-## Tests
+## Tests, linting, type checking
 
 ```bash
-poetry run pytest
+poetry run pytest --cov=src --cov-report=term-missing
+poetry run ruff check .
+poetry run mypy src
 ```
+
+All three run in CI on every push/PR to `main` (see `.github/workflows/ci.yml`).
 
 ## License
 

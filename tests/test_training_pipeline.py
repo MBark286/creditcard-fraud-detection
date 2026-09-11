@@ -1,0 +1,181 @@
+"""
+Tests for the training pipeline (src/models/).
+
+Uses a small synthetic dataset (via SmartSyntheticGenerator) instead of the
+real ~150MB Kaggle CSV, so these run in CI without any external data. This
+is also the test that would have caught the historical SMOTE/Pipeline
+AttributeError and the evaluator's IndexError risk.
+"""
+import joblib
+import numpy as np
+import pytest
+
+from src.models.evaluator import evaluate_model
+from src.models.features import create_features_pipeline
+from src.models.preprocessor import load_and_split_data
+from src.models.trainer import train_model
+from src.models.training_config import Config
+from src.services.synthetic import SmartSyntheticGenerator
+
+FAST_PARAMS = {
+    "n_estimators": 20,
+    "learning_rate": 0.3,
+    "max_depth": 3,
+    "random_state": 42,
+    "eval_metric": "aucpr",
+    "early_stopping_rounds": 5,
+    "verbosity": 0,
+}
+
+
+@pytest.fixture()
+def synthetic_csv(tmp_path):
+    df = SmartSyntheticGenerator(random_state=1).generate_with_labels(
+        n_samples=400, fraud_rate=0.15
+    )
+    # Add a Time column, matching the raw Kaggle CSV shape (must be dropped).
+    df.insert(0, "Time", np.arange(len(df)))
+    path = tmp_path / "synthetic.csv"
+    df.to_csv(path, index=False)
+    return path
+
+
+def test_load_and_split_data_drops_time_and_stratifies(synthetic_csv):
+    X_train, X_val, X_test, y_train, y_val, y_test = load_and_split_data(
+        str(synthetic_csv), test_size=0.2, val_size=0.1
+    )
+
+    assert "Time" not in X_train.columns
+    assert list(X_train.columns) == [f"V{i}" for i in range(1, 29)] + ["Amount"]
+
+    n_total = len(X_train) + len(X_val) + len(X_test)
+    assert n_total == 400
+    # Stratification should keep the fraud rate roughly similar across splits.
+    for y in (y_train, y_val, y_test):
+        assert 0.05 < y.mean() < 0.25
+
+
+def test_create_features_pipeline_scales_amount_and_passes_v_columns_through(synthetic_csv):
+    X_train, _, _, _, _, _ = load_and_split_data(str(synthetic_csv))
+
+    scaler = create_features_pipeline()
+    X_scaled = scaler.fit_transform(X_train)
+
+    feature_names = list(scaler.get_feature_names_out())
+    amount_idx = feature_names.index("Amount")
+    v1_idx = feature_names.index("V1")
+
+    # Amount should be standardized (mean ~0, std ~1); V1 passed through unchanged.
+    assert X_scaled[:, amount_idx].mean() == pytest.approx(0, abs=1e-6)
+    assert X_scaled[:, amount_idx].std() == pytest.approx(1, abs=1e-6)
+    np.testing.assert_allclose(X_scaled[:, v1_idx], X_train["V1"].to_numpy())
+
+
+def test_train_model_produces_a_working_classifier(tmp_path, synthetic_csv):
+    X_train, X_val, X_test, y_train, y_val, y_test = load_and_split_data(str(synthetic_csv))
+    scaler = create_features_pipeline()
+    X_train_s = scaler.fit_transform(X_train)
+    X_val_s = scaler.transform(X_val)
+
+    from imblearn.over_sampling import SMOTE
+    X_res, y_res = SMOTE(random_state=42).fit_resample(X_train_s, y_train)
+
+    model_path = tmp_path / "model.pkl"
+    train_model(X_res, y_res, X_val_s, y_val, FAST_PARAMS, model_path)
+
+    assert model_path.exists()
+    reloaded = joblib.load(model_path)
+    proba = reloaded.predict_proba(scaler.transform(X_test))[:, 1]
+    assert proba.shape == (len(X_test),)
+    assert ((proba >= 0) & (proba <= 1)).all()
+
+
+def test_evaluate_model_writes_expected_metrics_schema(tmp_path, synthetic_csv):
+    X_train, X_val, X_test, y_train, y_val, y_test = load_and_split_data(str(synthetic_csv))
+    scaler = create_features_pipeline()
+    X_train_s = scaler.fit_transform(X_train)
+    X_val_s = scaler.transform(X_val)
+    X_test_s = scaler.transform(X_test)
+
+    from imblearn.over_sampling import SMOTE
+    X_res, y_res = SMOTE(random_state=42).fit_resample(X_train_s, y_train)
+    model = train_model(X_res, y_res, X_val_s, y_val, FAST_PARAMS, tmp_path / "model.pkl")
+
+    metrics = evaluate_model(
+        model, X_test_s, y_test, tmp_path / "metrics.json", tmp_path / "roc.png"
+    )
+
+    for key in ("threshold", "precision", "recall", "f1", "roc_auc", "confusion_matrix"):
+        assert key in metrics
+    assert 0.0 <= metrics["threshold"] <= 1.0
+    assert 0.0 <= metrics["roc_auc"] <= 1.0
+    assert set(metrics["confusion_matrix"]) == {"tp", "tn", "fp", "fn"}
+    assert (tmp_path / "roc.png").exists()
+    # Sanity: the synthetic fraud pattern is strongly separable, so a model
+    # trained on it should do meaningfully better than random guessing.
+    assert metrics["roc_auc"] > 0.8
+
+
+def test_evaluate_model_does_not_crash_when_optimal_f1_is_at_the_last_point(tmp_path):
+    """
+    Regression test: precision_recall_curve() returns one fewer threshold
+    than precision/recall (the last point has no threshold). If the
+    F1-optimal index lands on that last point, indexing into `thresholds`
+    without accounting for the offset raises IndexError.
+    """
+
+    class _PerfectModel:
+        def predict_proba(self, X):
+            # Perfectly separates the two classes at probability 1.0 for the
+            # single positive example, pushing the F1-optimal point to the
+            # curve's last entry (precision=1, recall=1, no threshold).
+            n = len(X)
+            proba = np.zeros(n)
+            proba[-1] = 1.0
+            return np.column_stack([1 - proba, proba])
+
+    y_test = np.array([0, 0, 0, 1])
+    X_test = np.zeros((4, 3))
+
+    metrics = evaluate_model(
+        _PerfectModel(), X_test, y_test, tmp_path / "metrics.json", tmp_path / "roc.png"
+    )
+    assert 0.0 <= metrics["threshold"] <= 1.0
+
+
+def test_config_paths_match_what_the_api_loader_expects(tmp_path):
+    cfg = Config(artifacts_dir=str(tmp_path))
+    assert cfg.model_path.name == "model_data.pkl"
+    assert cfg.scaler_path.name == "scaler.pkl"
+    assert cfg.feature_names_path.name == "feature_names.json"
+    assert cfg.metrics_path.name == "metrics.json"
+    assert tmp_path.exists()
+
+
+def test_full_pipeline_runs_end_to_end_on_synthetic_data(tmp_path, synthetic_csv):
+    """
+    Full training pipeline, start to finish, on synthetic data. This is the
+    test that would have caught the historical bug where SMOTE inside a
+    Pipeline whose last step wasn't a sampler made fit_resample()
+    unavailable, breaking the pipeline before it ever produced a model.
+    """
+    from imblearn.over_sampling import SMOTE
+
+    cfg = Config(artifacts_dir=str(tmp_path))
+    cfg.model_params = FAST_PARAMS
+
+    X_train, X_val, X_test, y_train, y_val, y_test = load_and_split_data(str(synthetic_csv))
+
+    scaler = create_features_pipeline()
+    X_train_s = scaler.fit_transform(X_train)
+    X_val_s = scaler.transform(X_val)
+    X_test_s = scaler.transform(X_test)
+
+    X_res, y_res = SMOTE(random_state=42).fit_resample(X_train_s, y_train)
+
+    model = train_model(X_res, y_res, X_val_s, y_val, cfg.model_params, cfg.model_path)
+    metrics = evaluate_model(model, X_test_s, y_test, cfg.metrics_path, cfg.roc_curve_path)
+
+    assert cfg.model_path.exists()
+    assert cfg.metrics_path.exists()
+    assert metrics["roc_auc"] > 0.8

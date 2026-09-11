@@ -4,9 +4,10 @@ Smart synthetic fraud transaction generator.
 Generates realistic fraud patterns based on XGBoost feature importance analysis.
 """
 
+
 import numpy as np
 import pandas as pd
-from typing import Tuple
+
 from src.core import logger
 
 
@@ -36,7 +37,7 @@ class SmartSyntheticGenerator:
         self.rng = np.random.RandomState(random_state)
         logger.debug(f"Initialized SyntheticGenerator with seed {random_state}")
 
-    def generate_normal(self, n: int) -> Tuple[np.ndarray, np.ndarray]:
+    def generate_normal(self, n: int) -> tuple[np.ndarray, np.ndarray]:
         """
         Generate legitimate (non-fraudulent) transactions.
 
@@ -65,7 +66,7 @@ class SmartSyntheticGenerator:
 
         return X, y
 
-    def generate_fraud(self, n: int) -> Tuple[np.ndarray, np.ndarray]:
+    def generate_fraud(self, n: int) -> tuple[np.ndarray, np.ndarray]:
         """
         Generate fraudulent transactions with realistic patterns.
 

@@ -7,7 +7,6 @@ won't be loadable by the API.
 """
 
 from pathlib import Path
-from typing import Optional
 
 from src.core import settings
 
@@ -15,7 +14,7 @@ from src.core import settings
 class Config:
     """Configuration for the training pipeline."""
 
-    def __init__(self, artifacts_dir: Optional[str] = None):
+    def __init__(self, artifacts_dir: str | None = None):
         self.artifacts_dir = Path(artifacts_dir) if artifacts_dir else settings.ARTIFACTS_DIR
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
 

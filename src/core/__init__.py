@@ -1,7 +1,7 @@
 """
 Core module: configuration and logging.
 """
-from .config import settings, Settings
+from .config import Settings, settings
 from .logging import setup_ml_logging
 
 # Setup default logger per API (console + file)

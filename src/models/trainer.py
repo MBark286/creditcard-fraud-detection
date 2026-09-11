@@ -2,11 +2,12 @@
 XGBoost model training and serialization.
 """
 
+from pathlib import Path
+from typing import Any
+
+import joblib
 import numpy as np
 import xgboost as xgb
-import joblib
-from pathlib import Path
-from typing import Any, Dict
 
 from src.core import logger
 
@@ -16,7 +17,7 @@ def train_model(
     y_train: np.ndarray,
     X_val: np.ndarray,
     y_val: np.ndarray,
-    model_params: Dict[str, Any],
+    model_params: dict[str, Any],
     model_path: Path,
 ) -> xgb.XGBClassifier:
     """

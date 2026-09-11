@@ -1,7 +1,6 @@
 """
 Fraud prediction utility functions.
 """
-from typing import Dict, List
 
 import numpy as np
 import pandas as pd
@@ -41,9 +40,9 @@ class FraudPredictor:
         features_array: np.ndarray,
         model,
         scaler,
-        feature_names: List[str],
+        feature_names: list[str],
         threshold: float,
-    ) -> Dict:
+    ) -> dict:
         """
         Make a fraud prediction with proper preprocessing.
 
@@ -74,9 +73,9 @@ class FraudPredictor:
         df: pd.DataFrame,
         model,
         scaler,
-        feature_names: List[str],
+        feature_names: list[str],
         threshold: float,
-    ) -> List[Dict]:
+    ) -> list[dict]:
         """
         Vectorized fraud prediction over a DataFrame of transactions.
 
