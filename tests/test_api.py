@@ -12,12 +12,22 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.api.app import app
+from src.api.dependencies import ModelState, get_model_state
 
 
 @pytest.fixture()
 def client():
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture()
+def unloaded_client():
+    """Client whose ModelState reports no model loaded (degraded mode)."""
+    app.dependency_overrides[get_model_state] = lambda: ModelState()
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
 
 
 def test_health_reports_model_loaded(client):
@@ -68,3 +78,47 @@ def test_predict_batch_rejects_non_csv_upload(client):
     files = {"file": ("data.txt", io.BytesIO(b"not a csv"), "text/plain")}
     response = client.post("/api/predict/batch", files=files)
     assert response.status_code == 400
+
+
+def test_predict_batch_rejects_csv_with_missing_columns(client):
+    files = {"file": ("data.csv", io.BytesIO(b"a,b,c\n1,2,3\n"), "text/csv")}
+    response = client.post("/api/predict/batch", files=files)
+    assert response.status_code == 400
+
+
+def test_generate_csv_rejects_out_of_range_n_samples(client):
+    response = client.post("/api/generate/csv", json={"n_samples": 5, "fraud_rate": 0.1})
+    assert response.status_code == 422
+
+
+def test_generate_csv_rejects_out_of_range_fraud_rate(client):
+    response = client.post("/api/generate/csv", json={"n_samples": 100, "fraud_rate": 1.5})
+    assert response.status_code == 422
+
+
+def test_health_reports_degraded_when_model_not_loaded(unloaded_client):
+    response = unloaded_client.get("/health")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "degraded"
+    assert body["model_loaded"] is False
+    assert body["threshold"] is None
+
+
+def test_predict_single_returns_503_when_model_not_loaded(unloaded_client):
+    features = " ".join(["0.1"] * 29)
+    response = unloaded_client.post("/api/predict/single", json={"features": features})
+    assert response.status_code == 503
+
+
+def test_predict_batch_returns_503_when_model_not_loaded(unloaded_client):
+    files = {"file": ("data.csv", io.BytesIO(b"a,b,c\n1,2,3\n"), "text/csv")}
+    response = unloaded_client.post("/api/predict/batch", files=files)
+    assert response.status_code == 503
+
+
+def test_load_artifacts_raises_on_missing_directory(tmp_path):
+    state = ModelState()
+    with pytest.raises(FileNotFoundError):
+        state.load_artifacts(str(tmp_path / "does-not-exist"))
+    assert state.is_loaded is False

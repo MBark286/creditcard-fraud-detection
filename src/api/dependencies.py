@@ -3,7 +3,6 @@ Dependency injection and global state management.
 """
 import json
 from pathlib import Path
-from typing import Optional
 
 import joblib
 
@@ -14,9 +13,9 @@ class ModelState:
     """Global state container for loaded model artifacts."""
 
     def __init__(self):
-        self.model: Optional[object] = None
-        self.scaler: Optional[object] = None
-        self.feature_names: Optional[list] = None
+        self.model: object | None = None
+        self.scaler: object | None = None
+        self.feature_names: list | None = None
         self.threshold: float = settings.DEFAULT_THRESHOLD
         self.metrics: dict = {}
         self._loaded: bool = False
@@ -25,7 +24,7 @@ class ModelState:
     def is_loaded(self) -> bool:
         return self._loaded and self.model is not None and self.scaler is not None
 
-    def load_artifacts(self, artifacts_dir: Optional[str] = None):
+    def load_artifacts(self, artifacts_dir: str | None = None):
         """Load model artifacts from disk."""
         artifacts_path = Path(artifacts_dir) if artifacts_dir else settings.ARTIFACTS_DIR
 
@@ -43,11 +42,11 @@ class ModelState:
             self.scaler = joblib.load(scaler_path)
             logger.info(f"Scaler loaded from {scaler_path}")
 
-            with open(feature_names_path, "r") as f:
+            with open(feature_names_path) as f:
                 self.feature_names = json.load(f)
             logger.info(f"Feature names loaded: {len(self.feature_names)} features")
 
-            with open(metrics_path, "r") as f:
+            with open(metrics_path) as f:
                 self.metrics = json.load(f)
                 self.threshold = self.metrics.get("threshold", settings.DEFAULT_THRESHOLD)
             logger.info(f"Threshold loaded: {self.threshold:.4f}")

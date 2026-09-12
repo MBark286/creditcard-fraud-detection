@@ -2,13 +2,17 @@
 FastAPI application initialization.
 """
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
 from src.core import logger, settings
+
 from .dependencies import model_state
 from .endpoints import router
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):

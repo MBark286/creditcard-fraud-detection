@@ -3,6 +3,7 @@ Application configuration and settings.
 Centralizes all hardcoded values, paths, and environment variables.
 """
 from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -55,7 +56,10 @@ class Settings(BaseSettings):
 
     # ===== LOGGING =====
     LOG_LEVEL: str = "INFO"
-    LOG_FORMAT: str = "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan> - <level>{message}</level>"
+    LOG_FORMAT: str = (
+        "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | "
+        "<cyan>{name}</cyan>:<cyan>{function}</cyan> - <level>{message}</level>"
+    )
 
     model_config = SettingsConfigDict(
         env_file=".env",

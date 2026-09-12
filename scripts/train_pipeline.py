@@ -20,10 +20,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.core import settings
 from src.models import (
     TrainingConfig,
-    load_and_split_data,
     create_features_pipeline,
-    train_model,
     evaluate_model,
+    load_and_split_data,
+    train_model,
 )
 
 

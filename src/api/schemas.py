@@ -2,8 +2,8 @@
 Pydantic schemas for API validation.
 """
 
+
 from pydantic import BaseModel, Field
-from typing import List
 
 
 class PredictionRequest(BaseModel):
@@ -28,8 +28,8 @@ class BatchPredictionResponse(BaseModel):
     total_transactions: int
     fraud_detected: int
     fraud_rate: str
-    results_preview: List[BatchResult]
-    all_results: List[BatchResult]
+    results_preview: list[BatchResult]
+    all_results: list[BatchResult]
 
 
 class GenerateRequest(BaseModel):
