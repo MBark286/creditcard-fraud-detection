@@ -43,6 +43,19 @@ poetry run uvicorn src.api.app:app --reload
 Open http://localhost:8000 for the web UI, or http://localhost:8000/docs
 for the interactive API docs.
 
+### Running with Docker
+
+```bash
+docker build -t creditcard-fraud-detection .
+docker run -p 8000:8000 creditcard-fraud-detection
+```
+
+Same result as `poetry run uvicorn ...` above, but fully isolated from
+whatever Python/dependencies happen to be on your machine. The image only
+contains what's needed to serve the API — not the raw dataset, tests, or
+dev tooling. CI builds this image on every push/PR as a smoke test (see
+`.github/workflows/ci.yml`).
+
 ### Endpoints
 
 | Endpoint | Method | Description |
@@ -69,6 +82,13 @@ This writes `model_data.pkl`, `scaler.pkl`, `feature_names.json`,
 - Oversamples the training split only with SMOTE (never validation/test).
 - Trains an XGBoost classifier with early stopping on the validation split.
 - Picks the F1-optimal decision threshold on the held-out test split.
+
+Add `--tune` to search for `max_depth`/`learning_rate`/`n_estimators` via
+`RandomizedSearchCV` (PR-AUC, 3-fold CV) instead of using the hand-picked
+defaults in `TrainingConfig` — see `src/models/tuning.py`. Slower (a couple
+of minutes), and not guaranteed to beat the defaults on every run (it
+optimizes cross-validated PR-AUC, a different signal than the single
+held-out test split the final metrics are reported on).
 
 ## Current model performance
 

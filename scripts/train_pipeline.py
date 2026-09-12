@@ -24,6 +24,7 @@ from src.models import (
     evaluate_model,
     load_and_split_data,
     train_model,
+    tune_hyperparameters,
 )
 
 
@@ -40,6 +41,16 @@ def main() -> None:
         type=str,
         default=None,
         help="Directory where to save model artifacts (default: settings.ARTIFACTS_DIR)",
+    )
+    parser.add_argument(
+        "--tune",
+        action="store_true",
+        help=(
+            "Search for XGBoost hyperparameters (RandomizedSearchCV, PR-AUC, "
+            "3-fold CV) instead of using the hand-picked defaults in "
+            "TrainingConfig. Slower, but tunes max_depth/learning_rate/"
+            "n_estimators to the actual data instead of guessing them."
+        ),
     )
     args = parser.parse_args()
 
@@ -59,6 +70,10 @@ def main() -> None:
     X_val_scaled = scaler.transform(X_val)
     X_test_scaled = scaler.transform(X_test)
 
+    if args.tune:
+        best_params = tune_hyperparameters(X_train_scaled, y_train, settings.RANDOM_STATE)
+        cfg.model_params.update(best_params)
+
     # SMOTE only on the training split, after scaling, never on val/test/inference.
     X_train_trans, y_train_trans = SMOTE(random_state=settings.RANDOM_STATE).fit_resample(
         X_train_scaled, y_train
@@ -77,6 +92,8 @@ def main() -> None:
     metrics = evaluate_model(model, X_test_trans, y_test, cfg.metrics_path, cfg.roc_curve_path)
 
     print("Training complete.")
+    if args.tune:
+        print(f"  Tuned params:  {cfg.model_params}")
     print(f"  Model:         {cfg.model_path}")
     print(f"  Scaler:        {cfg.scaler_path}")
     print(f"  Feature names: {cfg.feature_names_path}")

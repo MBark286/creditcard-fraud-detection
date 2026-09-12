@@ -1,0 +1,27 @@
+# Version control and CI
+.git
+.github
+
+# Python environments and caches
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+
+# Dev-only, not needed to serve the API
+tests
+
+# Large/third-party dataset — never needed at serving time
+artifacts/creditcard.csv
+artifacts/archive.zip
+artifacts/training.log
+
+# Misc
+.DS_Store
+.env
+*.md

@@ -43,7 +43,13 @@ class Settings(BaseSettings):
     # ===== API SETTINGS =====
     API_HOST: str = "0.0.0.0"
     API_PORT: int = 8000
-    CORS_ORIGINS: list[str] = ["*"]  # For production, specify exact origins
+    # Wide open on purpose: this demo has no auth and no private data, and a
+    # portfolio demo needs to be callable from wherever it's shown (a local
+    # frontend during dev, the deployed demo's own domain, someone poking at
+    # it from the browser console). Before deploying anything with real users
+    # or private data, replace "*" with the exact allowed origin(s), e.g.
+    # ["https://creditcard-fraud-detection.onrender.com"].
+    CORS_ORIGINS: list[str] = ["*"]
 
     # ===== SYNTHETIC DATA GENERATION =====
     MIN_SAMPLES: int = 10

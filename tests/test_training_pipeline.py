@@ -15,6 +15,7 @@ from src.models.features import create_features_pipeline
 from src.models.preprocessor import load_and_split_data
 from src.models.trainer import train_model
 from src.models.training_config import Config
+from src.models.tuning import PARAM_DISTRIBUTIONS, tune_hyperparameters
 from src.services.synthetic import SmartSyntheticGenerator
 
 FAST_PARAMS = {
@@ -179,3 +180,17 @@ def test_full_pipeline_runs_end_to_end_on_synthetic_data(tmp_path, synthetic_csv
     assert cfg.model_path.exists()
     assert cfg.metrics_path.exists()
     assert metrics["roc_auc"] > 0.8
+
+
+def test_tune_hyperparameters_returns_a_valid_choice_from_the_search_space(synthetic_csv):
+    X_train, _, _, y_train, _, _ = load_and_split_data(str(synthetic_csv))
+    scaler = create_features_pipeline()
+    X_train_s = scaler.fit_transform(X_train)
+
+    # n_iter kept small so this test runs in a couple seconds, not minutes.
+    best = tune_hyperparameters(X_train_s, y_train, random_state=42, n_iter=3)
+
+    assert set(best) == {"max_depth", "learning_rate", "n_estimators"}
+    assert best["max_depth"] in PARAM_DISTRIBUTIONS["clf__max_depth"]
+    assert best["learning_rate"] in PARAM_DISTRIBUTIONS["clf__learning_rate"]
+    assert best["n_estimators"] in PARAM_DISTRIBUTIONS["clf__n_estimators"]
