@@ -45,31 +45,6 @@ poetry run uvicorn src.api.app:app --reload
 Open http://localhost:8000 for the web UI, or http://localhost:8000/docs
 for the interactive API docs.
 
-### Running with Docker
-
-```bash
-docker build -t creditcard-fraud-detection .
-docker run -p 8000:8000 creditcard-fraud-detection
-```
-
-Same result as `poetry run uvicorn ...` above, but fully isolated from
-whatever Python/dependencies happen to be on your machine. The image only
-contains what's needed to serve the API — not the raw dataset, tests, or
-dev tooling. CI builds this image on every push/PR as a smoke test (see
-`.github/workflows/ci.yml`).
-
-### Deploying your own copy
-
-[`render.yaml`](render.yaml) is a Render Blueprint — connect this repo on
-[Render](https://render.com) (New → Blueprint) and it configures the
-service automatically from the existing Dockerfile (free plan, health
-check on `/health`). Render's free plan needs no credit card; exceeding
-its limits pauses the service rather than billing you. One follow-up once
-it's live: set the `CORS_ORIGINS` environment variable to your actual
-deployed URL (e.g. `["https://your-app.onrender.com"]`) instead of the
-demo default `["*"]` — see the comment in `src/core/config.py` for why the
-default is wide open in the first place.
-
 ### Endpoints
 
 | Endpoint | Method | Description |
@@ -101,10 +76,14 @@ This writes `model_data.pkl`, `scaler.pkl`, `feature_names.json`,
 
 Add `--tune` to search for `max_depth`/`learning_rate`/`n_estimators` via
 `RandomizedSearchCV` (PR-AUC, 3-fold CV) instead of using the hand-picked
-defaults in `TrainingConfig` — see `src/models/tuning.py`. Slower (a couple
-of minutes), and not guaranteed to beat the defaults on every run (it
-optimizes cross-validated PR-AUC, a different signal than the single
-held-out test split the final metrics are reported on).
+defaults in `TrainingConfig` — see `src/models/tuning.py`. Slower (about a
+minute), and not guaranteed to beat the defaults: run against the real
+dataset, it picked `learning_rate=0.1` (vs. the default `0.05`) and scored
+*worse* on the held-out test split — precision 72.6% vs. 83.7%, F1 ~0.755
+vs. 0.811. It optimizes cross-validated PR-AUC on the training split,
+which isn't the same thing as performing better on this specific test
+split, and 15 candidates over 3 folds is a small search. Included as a
+documented, honest option, not because it wins here.
 
 ## Current model performance
 
