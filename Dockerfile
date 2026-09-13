@@ -21,7 +21,7 @@ RUN poetry config virtualenvs.create false \
 # dev tooling — those belong to CI, not the serving image.
 COPY src/ src/
 COPY static/ static/
-COPY artifacts/model_data.pkl artifacts/scaler.pkl artifacts/feature_names.json artifacts/metrics.json artifacts/
+COPY artifacts/model_data.pkl artifacts/scaler.pkl artifacts/model.onnx artifacts/model_meta.json artifacts/feature_names.json artifacts/metrics.json artifacts/
 
 EXPOSE 8000
 CMD ["sh", "-c", "uvicorn src.api.app:app --host 0.0.0.0 --port ${PORT:-8000}"]

@@ -63,8 +63,9 @@ for the interactive API docs.
 poetry run python scripts/train_pipeline.py --data artifacts/creditcard.csv
 ```
 
-This writes `model_data.pkl`, `scaler.pkl`, `feature_names.json`,
-`metrics.json`, and `pr_curve.png` into `artifacts/`. The pipeline:
+This writes `model_data.pkl`, `scaler.pkl`, `model.onnx`, `model_meta.json`,
+`feature_names.json`, `metrics.json`, and `pr_curve.png` into `artifacts/`.
+The pipeline:
 
 - Splits the data into train/validation/test (stratified, `Time` column dropped).
 - Scales `Amount` (V1-V28 are already PCA components from the source dataset).
@@ -173,6 +174,76 @@ The honest conclusion isn't "the new configuration wins across the
 board" — it's that it trades essentially unchanged recall for meaningfully
 higher precision, which is why it was adopted as the default rather than
 just noted as an alternative.
+
+## Model artifact & runtime parity
+
+The API serves predictions from `artifacts/model.onnx` by default (a
+`PickleBackend`/`OnnxBackend` pair behind one shared interface — see
+`src/services/inference_backend.py`), not the pickled scaler/model
+directly. Three reasons, in order of how much they matter:
+
+1. **The serving artifact shouldn't be a pickle.** A pickle is tied to
+   exact Python/xgboost/scikit-learn versions, breaks silently on an
+   upgrade, and executes arbitrary code on load. ONNX is a declarative,
+   versioned, inspectable format instead.
+2. **Portability toward on-device inference.** ONNX is the natural
+   intermediate step toward Core ML — the same model that serves the API
+   should be able to run inside an iOS app.
+3. **Parity discipline is what makes swapping a model safe.** If you can't
+   demonstrate two inference paths produce the same output on the same
+   input, you can't change a backend, a library version, or a runtime
+   without crossing your fingers. The parity test below is what turns "I
+   exported to ONNX" into "I know the export is correct."
+
+`INFERENCE_BACKEND` in `src/core/config.py` can be set to `"pickle"` to
+force the fallback path; if the ONNX artifact is missing or fails to load,
+`ModelState` falls back to it automatically and logs a warning (see
+`src/api/dependencies.py`) — a version-sensitive export step shouldn't be
+able to take the whole API down when a working fallback exists.
+
+### Parity, checked in CI on every push
+
+`tests/test_onnx_parity.py` runs against the real committed artifacts and
+a 500-row fixture sampled from the actual test split
+(`tests/fixtures/test_split_sample.npz`, committed — no need for the
+150MB Kaggle CSV in CI):
+
+- max `|p_pickle - p_onnx|` = **6.91e-06** (tolerance: 1e-4) — the residual
+  is float32-vs-float64 noise, not a bug.
+- **100%** decision agreement between backends at the real threshold.
+- The fixture also stores the pickle backend's probabilities at the time
+  it was built, so the test doubles as a regression check against a
+  silent behavior change from a future xgboost/scikit-learn upgrade —
+  not just backend-to-backend agreement.
+
+### Benchmark: pickle vs. ONNX
+
+```bash
+poetry run python scripts/bench_inference.py
+```
+
+Measured on Apple M-series (macOS-26.6.2-arm64), Python 3.12, 1,000
+single-prediction iterations, one 1,000-row batch call, after a 20-call
+warm-up:
+
+| Metric | pickle | onnx |
+|---|---|---|
+| Single prediction p50 (ms) | 1.48 | 6.46 |
+| Single prediction p99 (ms) | 2.12 | 32.22 |
+| Batch, 1,000 rows (ms) | 3.08 | 11.95 |
+| Cold start (ms) | 15.59 | 23.43 |
+| Resident memory (MB) | 183.4 | 183.4 |
+
+**ONNX is slower here, on every metric** — worth saying plainly rather
+than picking whichever numbers flatter the choice already made. The
+likely cause: the graph takes one named tensor per feature (29 separate
+inputs) rather than a single `[N, 29]` tensor, because the scaler's
+`ColumnTransformer` selects `Amount` by column name — skl2onnx needs a
+matching named input per column to resolve that at conversion time. That
+fragmentation adds per-call overhead onnxruntime doesn't get to amortize
+on a model this small (a few hundred shallow trees). None of this changes
+why ONNX is the default here: none of the three reasons above were about
+speed.
 
 ## Limitations
 

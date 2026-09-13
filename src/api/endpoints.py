@@ -31,8 +31,9 @@ async def health_check(state: ModelState = Depends(get_model_state)):
     """Health check endpoint."""
     return HealthResponse(
         status="healthy" if state.is_loaded else "degraded",
-        model_loaded=state.model is not None,
-        scaler_loaded=state.scaler is not None,
+        model_loaded=state.backend is not None,
+        scaler_loaded=state.backend is not None,
+        inference_backend=state.backend_name,
         threshold=state.threshold if state.is_loaded else None,
         precision=state.metrics.get("precision"),
         recall=state.metrics.get("recall"),
@@ -45,13 +46,11 @@ async def predict_single(request: PredictionRequest, state: ModelState = Depends
     """Predict fraud for a single transaction."""
     if not state.is_loaded:
         raise HTTPException(status_code=503, detail="Model not loaded")
-    assert state.feature_names is not None  # guaranteed by is_loaded
+    assert state.backend is not None  # guaranteed by is_loaded
 
     try:
         features_array = FraudPredictor.parse_features(request.features)
-        result = FraudPredictor.predict(
-            features_array, state.model, state.scaler, state.feature_names, state.threshold
-        )
+        result = FraudPredictor.predict(features_array, state.backend, state.threshold)
         return PredictionResponse(**result)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -68,7 +67,7 @@ async def predict_batch(
     """Predict fraud for a CSV file of transactions (columns: V1-V28, Amount)."""
     if not state.is_loaded:
         raise HTTPException(status_code=503, detail="Model not loaded")
-    assert state.feature_names is not None  # guaranteed by is_loaded
+    assert state.backend is not None  # guaranteed by is_loaded
 
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="Please upload a .csv file")
@@ -77,9 +76,7 @@ async def predict_batch(
         raw = await file.read()
         df = pd.read_csv(BytesIO(raw))
 
-        raw_results = FraudPredictor.predict_batch(
-            df, state.model, state.scaler, state.feature_names, state.threshold
-        )
+        raw_results = FraudPredictor.predict_batch(df, state.backend, state.threshold)
         results = [BatchResult(**r) for r in raw_results]
 
         fraud_count = sum(r.prediction for r in results)

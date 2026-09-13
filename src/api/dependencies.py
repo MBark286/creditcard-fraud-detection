@@ -7,14 +7,15 @@ from pathlib import Path
 import joblib
 
 from src.core import logger, settings
+from src.services import InferenceBackend, OnnxBackend, PickleBackend
 
 
 class ModelState:
-    """Global state container for loaded model artifacts."""
+    """Global state container for the loaded inference backend."""
 
     def __init__(self):
-        self.model: object | None = None
-        self.scaler: object | None = None
+        self.backend: InferenceBackend | None = None
+        self.backend_name: str | None = None  # "onnx" or "pickle", whichever actually loaded
         self.feature_names: list | None = None
         self.threshold: float = settings.DEFAULT_THRESHOLD
         self.metrics: dict = {}
@@ -22,26 +23,25 @@ class ModelState:
 
     @property
     def is_loaded(self) -> bool:
-        return self._loaded and self.model is not None and self.scaler is not None
+        return self._loaded and self.backend is not None
 
     def load_artifacts(self, artifacts_dir: str | None = None):
-        """Load model artifacts from disk."""
+        """
+        Load the configured inference backend (settings.INFERENCE_BACKEND,
+        "onnx" by default) from disk, falling back to the pickle backend
+        if the ONNX artifact is missing or fails to load — the ONNX
+        conversion pipeline (skl2onnx + onnxmltools's XGBoost converter) is
+        known to be version-sensitive, so a broken environment shouldn't
+        take the whole API down when a working pickle fallback exists.
+        """
         artifacts_path = Path(artifacts_dir) if artifacts_dir else settings.ARTIFACTS_DIR
 
-        model_path = artifacts_path / "model_data.pkl"
-        scaler_path = artifacts_path / "scaler.pkl"
         feature_names_path = artifacts_path / "feature_names.json"
         metrics_path = artifacts_path / "metrics.json"
 
         logger.info(f"Loading model artifacts from {artifacts_path}")
 
         try:
-            self.model = joblib.load(model_path)
-            logger.info(f"Model loaded from {model_path}")
-
-            self.scaler = joblib.load(scaler_path)
-            logger.info(f"Scaler loaded from {scaler_path}")
-
             with open(feature_names_path) as f:
                 self.feature_names = json.load(f)
             logger.info(f"Feature names loaded: {len(self.feature_names)} features")
@@ -50,13 +50,38 @@ class ModelState:
                 self.metrics = json.load(f)
                 self.threshold = self.metrics.get("threshold", settings.DEFAULT_THRESHOLD)
             logger.info(f"Threshold loaded: {self.threshold:.4f}")
-
-            self._loaded = True
-            logger.success("All artifacts loaded successfully")
-
         except FileNotFoundError as e:
             logger.error(f"Failed to load artifacts: {e}")
             raise
+
+        if settings.INFERENCE_BACKEND == "onnx":
+            try:
+                self.backend = self._load_onnx_backend(artifacts_path)
+                self.backend_name = "onnx"
+                logger.success("ONNX inference backend loaded")
+            except Exception as e:
+                logger.warning(f"ONNX backend failed to load ({e}); falling back to pickle")
+                self.backend = self._load_pickle_backend(artifacts_path)
+                self.backend_name = "pickle"
+        else:
+            self.backend = self._load_pickle_backend(artifacts_path)
+            self.backend_name = "pickle"
+
+        self._loaded = True
+        logger.success(f"All artifacts loaded successfully (backend: {self.backend_name})")
+
+    def _load_pickle_backend(self, artifacts_path: Path) -> PickleBackend:
+        assert self.feature_names is not None  # set by load_artifacts before this is called
+        model = joblib.load(artifacts_path / "model_data.pkl")
+        scaler = joblib.load(artifacts_path / "scaler.pkl")
+        return PickleBackend(scaler, model, self.feature_names)
+
+    def _load_onnx_backend(self, artifacts_path: Path) -> OnnxBackend:
+        assert self.feature_names is not None  # set by load_artifacts before this is called
+        import onnxruntime as ort
+
+        session = ort.InferenceSession(str(artifacts_path / "model.onnx"))
+        return OnnxBackend(session, self.feature_names)
 
 
 model_state = ModelState()

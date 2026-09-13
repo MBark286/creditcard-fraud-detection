@@ -36,6 +36,7 @@ def test_health_reports_model_loaded(client):
     body = response.json()
     assert body["model_loaded"] is True
     assert body["scaler_loaded"] is True
+    assert body["inference_backend"] == "onnx"
 
 
 def test_predict_single_valid_input(client):
@@ -122,3 +123,38 @@ def test_load_artifacts_raises_on_missing_directory(tmp_path):
     with pytest.raises(FileNotFoundError):
         state.load_artifacts(str(tmp_path / "does-not-exist"))
     assert state.is_loaded is False
+
+
+def test_load_artifacts_falls_back_to_pickle_when_onnx_file_missing(tmp_path):
+    """
+    With INFERENCE_BACKEND left at its "onnx" default, a directory with
+    valid pickle artifacts but no model.onnx must still load successfully
+    — via the documented pickle fallback — rather than leaving the API
+    unable to start.
+    """
+    import shutil
+
+    from src.core import settings
+
+    for name in ("feature_names.json", "metrics.json", "model_data.pkl", "scaler.pkl"):
+        shutil.copy(settings.ARTIFACTS_DIR / name, tmp_path / name)
+    # Deliberately no model.onnx copied.
+
+    state = ModelState()
+    state.load_artifacts(str(tmp_path))
+
+    assert state.is_loaded
+    assert state.backend_name == "pickle"
+
+
+def test_load_artifacts_uses_pickle_when_explicitly_configured(monkeypatch):
+    """INFERENCE_BACKEND="pickle" should skip the ONNX attempt entirely."""
+    from src.core import settings
+
+    monkeypatch.setattr(settings, "INFERENCE_BACKEND", "pickle")
+
+    state = ModelState()
+    state.load_artifacts()
+
+    assert state.is_loaded
+    assert state.backend_name == "pickle"

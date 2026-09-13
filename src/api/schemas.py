@@ -49,6 +49,7 @@ class HealthResponse(BaseModel):
     status: str
     model_loaded: bool
     scaler_loaded: bool
+    inference_backend: str | None = None
     threshold: float | None
     precision: float | None = None
     recall: float | None = None

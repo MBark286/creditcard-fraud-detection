@@ -28,6 +28,8 @@ class Config:
         # Artifact paths (names must match src.core.settings)
         self.model_path = self.artifacts_dir / "model_data.pkl"
         self.scaler_path = self.artifacts_dir / "scaler.pkl"
+        self.onnx_path = self.artifacts_dir / "model.onnx"
+        self.onnx_meta_path = self.artifacts_dir / "model_meta.json"
         self.feature_names_path = self.artifacts_dir / "feature_names.json"
         self.metrics_path = self.artifacts_dir / "metrics.json"
         self.pr_curve_path = self.artifacts_dir / "pr_curve.png"

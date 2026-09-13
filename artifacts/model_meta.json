@@ -1,0 +1,48 @@
+{
+  "onnx_sha256": "95187ad4561d13cfa303287bf5102b8b6448f1f0f20c7fdb62d674cdbb73d1ed",
+  "trained_at": "2026-09-13T20:41:01.918490+00:00",
+  "threshold": 0.9978662133216858,
+  "feature_names": [
+    "V1",
+    "V2",
+    "V3",
+    "V4",
+    "V5",
+    "V6",
+    "V7",
+    "V8",
+    "V9",
+    "V10",
+    "V11",
+    "V12",
+    "V13",
+    "V14",
+    "V15",
+    "V16",
+    "V17",
+    "V18",
+    "V19",
+    "V20",
+    "V21",
+    "V22",
+    "V23",
+    "V24",
+    "V25",
+    "V26",
+    "V27",
+    "V28",
+    "Amount"
+  ],
+  "target_opset": {
+    "": 17,
+    "ai.onnx.ml": 3
+  },
+  "library_versions": {
+    "onnx": "1.22.0",
+    "onnxruntime": "1.30.0",
+    "onnxmltools": "1.16.0",
+    "skl2onnx": "1.20.0",
+    "xgboost": "3.2.0",
+    "scikit-learn": "1.8.0"
+  }
+}
