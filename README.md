@@ -81,6 +81,16 @@ using the hand-picked defaults — see `src/models/tuning.py` and
 "Hyperparameter search" below. The current defaults were themselves found
 this way.
 
+Three further one-off analysis scripts (not part of the production
+pipeline, but reproducible against the same data) back the "Beyond point
+metrics" section below:
+
+```bash
+poetry run python scripts/run_ablation.py --data artifacts/creditcard.csv
+poetry run python scripts/find_cost_optimal_threshold.py --data artifacts/creditcard.csv
+poetry run python scripts/run_temporal_split_comparison.py --data artifacts/creditcard.csv
+```
+
 ## Current model performance
 
 (on the held-out test split, see `artifacts/metrics.json`; 95% CI from
@@ -245,6 +255,131 @@ on a model this small (a few hundred shallow trees). None of this changes
 why ONNX is the default here: none of the three reasons above were about
 speed.
 
+## Beyond point metrics: calibration, cost, and generalization
+
+The metrics above answer "how good is the model at threshold 0.998,
+measured with a stratified random split, trained with SMOTE?" Each of
+those three choices is a decision, not a given — this section checks
+whether they were the right ones. All numbers below come from
+`scripts/run_ablation.py`, `scripts/find_cost_optimal_threshold.py`, and
+`scripts/run_temporal_split_comparison.py`, run against the real held-out
+test split (results saved to `artifacts/*.json`).
+
+### Imbalance-handling strategy: SMOTE vs. scale_pos_weight vs. a linear baseline
+
+Production trains on SMOTE-resampled data. Two alternatives, trained on
+the same split with the same tree hyperparameters, for comparison:
+
+| Variant | Threshold | Precision | Recall | F1 | PR-AUC | Brier score |
+|---|---|---|---|---|---|---|
+| SMOTE (production) | 0.998 | 96.1% [91.3%, 100%] | 75.5% [67.3%, 83.8%] | 0.846 | 0.867 [0.802, 0.924] | 0.00057 |
+| scale_pos_weight (576.9, no resampling) | 0.811 | 89.0% [81.9%, 95.1%] | 82.7% [74.7%, 89.4%] | 0.857 | 0.881 [0.819, 0.933] | 0.00047 |
+| Logistic regression (balanced, linear baseline) | 1.000 | 83.0% [75.0%, 90.4%] | 79.6% [71.4%, 87.2%] | 0.812 | 0.719 [0.622, 0.814] | 0.02240 |
+
+Honest reading: SMOTE and `scale_pos_weight` are **not distinguishable**
+on precision, recall, F1, or PR-AUC — their confidence intervals overlap
+heavily. What does separate them is calibration (next section) and
+usability: `scale_pos_weight` needs no resampling step and lands on a
+threshold (0.811) that's far easier to reason about and monitor than
+0.998. The linear baseline, in contrast, is clearly and distinguishably
+worse on PR-AUC — its interval (0.622–0.814) barely touches the tree
+models' (0.802–0.933) — confirming the nonlinear boundary XGBoost is
+fitting is doing real work, not just adding complexity for its own sake.
+
+### Is the model calibrated? Reliability diagram and Brier score
+
+![Reliability diagram](artifacts/reliability_diagram.png)
+
+A well-calibrated model's points sit on the diagonal: when it says "70%
+fraud probability," 70% of those rows should actually be fraud. Binning
+by predicted probability doesn't work the usual ways here — with ~0.17%
+fraud, equal-width bins dump nearly everything into the first bin, and
+equal-count quantile bins fare no better, since even the top 10%-by-count
+bin is still overwhelmingly confident true negatives. `reliability_diagram_data()`
+(`src/models/calibration.py`) bins on a **log scale of predicted
+probability** instead, which is what actually resolves the tiny
+high-confidence tail where fraud lives.
+
+The diagram shows what the Brier scores above already suggested: SMOTE's
+highest-probability bin sits visibly below the diagonal (~0.67 predicted
+vs. ~0.51 observed) — its confidence is inflated, a known side effect of
+training on synthetically rebalanced data. `scale_pos_weight` tracks the
+diagonal closely (~0.93 predicted vs. ~0.82 observed). The linear baseline
+never gets confident at all, consistent with its much lower Brier score
+being a coincidence of never claiming much rather than being genuinely
+well calibrated.
+
+### Picking an operating threshold by cost, not F1
+
+F1 treats a false positive and a missed fraud as equally costly. No fraud
+team believes that — a real trade-off needs real dollar figures.
+`find_cost_optimal_threshold()` sweeps thresholds minimizing actual
+expected cost, using each test row's real `Amount` as the cost of a
+missed fraud (a fraud that slips through costs exactly what it stole) and
+an assumed flat cost per false positive (this dataset has no real figure
+for "cost of a wrongly-declined transaction," so it's swept across a few
+illustrative values rather than presented as one guess):
+
+![Cost curve](artifacts/cost_curve.png)
+
+| FP cost assumption | Cost-optimal threshold | Cost at that threshold | Cost at the F1-optimal threshold (0.998) |
+|---|---|---|---|
+| Low ($5) | 0.854 | $1,901 | $10,645 |
+| Medium ($25) | 0.854 | $2,141 | $10,645 |
+| High ($100) | 0.854 | $3,041 | $10,645 |
+
+The F1-optimal threshold is expensive: at 0.998, the model only flags the
+transactions it's almost perfectly sure about, which maximizes precision
+but lets through several mid-confidence frauds — including some with
+large amounts. Moving to 0.854 cuts expected cost by 70-82% across every
+FP-cost assumption tested.
+
+The optimal threshold landing on exactly the same value across all three
+FP-cost assumptions isn't a sign the assumption doesn't matter in
+general — it's specific to this test split's probability distribution.
+The model's outputs here are strongly bimodal (most rows sit near 0.0 or
+1.0 confidence, very few in between), so there's a wide, flat plateau of
+thresholds between one cheap non-fraud crossing and the next real
+probability gap where total cost barely moves. A large enough FP cost
+would eventually cross that gap and push the threshold higher; $5-$100
+isn't large enough to. The practical conclusion — this dataset's decision
+boundary is confident enough that the "right" threshold is robust to a
+realistic range of false-positive cost assumptions — still holds, but the
+exact number 0.854 shouldn't be read as insensitive to FP cost in
+general.
+
+### Does performance hold up on future transactions?
+
+Stratified random splitting (used everywhere else in this README) shuffles
+all transactions together before splitting train/validation/test — the
+model can end up trained on rows that occur chronologically *after* some
+of its own test rows. A deployed model never gets that luxury: it only
+ever sees the future. `scripts/run_temporal_split_comparison.py` sorts by
+the dataset's `Time` column and cuts chronologically (earliest 70% train,
+next 10% validation, last 20% test) instead, training the same
+SMOTE+XGBoost approach as production on each split for a fair comparison:
+
+| Split | Train / val / test fraud rate | Threshold | Precision | Recall | F1 | PR-AUC |
+|---|---|---|---|---|---|---|
+| Stratified random (production) | 0.173% / 0.172% / 0.172% | 0.998 | 96.1% [91.3%, 100%] | 75.5% [67.3%, 83.8%] | 0.846 | 0.867 [0.802, 0.924] |
+| Temporal (chronological) | 0.193% / 0.116% / 0.132% | 0.972 | 94.7% [88.1%, 100%] | 72.0% [60.6%, 81.8%] | 0.818 | 0.783 [0.684, 0.868] |
+
+Two honest observations, not one reassuring one:
+
+1. Fraud isn't evenly distributed across the two-day window — the
+   chronological test slice (the later transactions) has a noticeably
+   lower fraud rate than the earlier training slice. A temporally
+   deployed model would be scored on a naturally different fraud rate
+   than it trained on, which a random split hides entirely.
+2. Point estimates are directionally lower under the temporal split
+   (PR-AUC 0.783 vs. 0.867), but with only ~75 fraud cases in the
+   temporal test slice, the confidence intervals overlap substantially
+   with the random split's (0.684-0.868 vs. 0.802-0.924) — this single
+   comparison can't distinguish "genuinely worse at generalizing to the
+   future" from "this particular 56,962-row slice happened to be a bit
+   harder." It's suggestive, not proof, and it's exactly the kind of gap
+   a stratified random split can't reveal on its own.
+
 ## Limitations
 
 - **Public, widely-used dataset.** `creditcard.csv` is one of the most
@@ -256,10 +391,10 @@ speed.
   engineering (merchant category, device fingerprint, velocity checks,
   etc.) on top of anonymized components.
 - **Two days of transactions.** The entire dataset spans two days from one
-  source. Stratified random splitting (used here) mixes those two days
-  across train/validation/test; it does not test whether the model
-  generalizes to transactions from a later time period than it was trained
-  on, which is the situation a real deployed model would actually face.
+  source. The temporal-split comparison above is a first check on whether
+  the stratified random split (used for the headline metrics) is
+  optimistic, but a two-day window is a thin basis for concluding much
+  about longer-term drift either way.
 - **Synthetic demo data isn't an accuracy measure.** The "Generate CSV" and
   batch-upload demo flows use `SmartSyntheticGenerator`, which samples each
   feature independently — it has no covariance structure between V1-V28
