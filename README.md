@@ -1,6 +1,7 @@
 # Credit Card Fraud Detection
 
 [![CI](https://github.com/MBark286/creditcard-fraud-detection/actions/workflows/ci.yml/badge.svg)](https://github.com/MBark286/creditcard-fraud-detection/actions/workflows/ci.yml)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/MBark286/creditcard-fraud-detection)
 
 Credit card fraud detection: an XGBoost classifier trained on the [Kaggle
 Credit Card Fraud dataset](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud),
@@ -8,6 +9,21 @@ served through a FastAPI REST API with a single-page web UI for single,
 batch (CSV upload), and synthetic-data workflows.
 
 ![ROC curve](artifacts/roc_curve.png)
+
+## Deploy your own demo
+
+Click the button above, sign in with GitHub, and Render reads
+[`render.yaml`](render.yaml) to configure the service automatically
+(Docker build, free plan, health check on `/health`) — no manual setup.
+Render's free plan needs no credit card; exceeding its limits pauses the
+service rather than billing you. It also redeploys automatically on every
+push to `main`, so the live demo always matches this repo.
+
+One follow-up once it's live: open the service's environment variables in
+the Render dashboard and set `CORS_ORIGINS` to your actual deployed URL
+(e.g. `["https://creditcard-fraud-detection.onrender.com"]`) instead of the
+default `["*"]` — see the comment in `src/core/config.py` for why the
+default is wide open in the first place.
 
 ## Architecture
 
