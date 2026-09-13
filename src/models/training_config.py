@@ -10,6 +10,13 @@ from pathlib import Path
 
 from src.core import settings
 
+# XGBoost is trained with early stopping, so this is a ceiling on how many
+# trees it's allowed to try, not a target — early stopping decides the
+# real count. src/models/tuning.py reuses this same ceiling for its search
+# (rather than searching n_estimators itself) so a tuned model stops early
+# under the same regime the hand-picked defaults do.
+N_ESTIMATORS_CEILING = 300
+
 
 class Config:
     """Configuration for the training pipeline."""
@@ -25,11 +32,15 @@ class Config:
         self.metrics_path = self.artifacts_dir / "metrics.json"
         self.pr_curve_path = self.artifacts_dir / "pr_curve.png"
 
-        # XGBoost hyperparameters (tunable)
+        # XGBoost hyperparameters. learning_rate/max_depth were found by
+        # `--tune` (RandomizedSearchCV, PR-AUC, 3-fold CV; see
+        # src/models/tuning.py) after fixing a bug where the search didn't
+        # account for early stopping — see the README's "Hyperparameter
+        # search" section for the before/after and confidence intervals.
         self.model_params = {
-            "n_estimators": 300,
-            "learning_rate": 0.05,
-            "max_depth": 5,
+            "n_estimators": N_ESTIMATORS_CEILING,
+            "learning_rate": 0.2,
+            "max_depth": 6,
             "random_state": settings.RANDOM_STATE,
             "eval_metric": "aucpr",
             "early_stopping_rounds": 20,

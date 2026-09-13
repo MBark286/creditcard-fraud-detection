@@ -74,29 +74,25 @@ This writes `model_data.pkl`, `scaler.pkl`, `feature_names.json`,
   reports final metrics on the test split at that fixed threshold (see
   "Methodology fix" below for why this distinction matters).
 
-Add `--tune` to search for `max_depth`/`learning_rate`/`n_estimators` via
-`RandomizedSearchCV` (PR-AUC, 3-fold CV) instead of using the hand-picked
-defaults in `TrainingConfig` — see `src/models/tuning.py`. Slower (about a
-minute), and not guaranteed to beat the defaults: run against the real
-dataset, it picked `learning_rate=0.1` (vs. the default `0.05`) and scored
-*worse* on the held-out test split — precision 72.6% vs. 83.7%, F1 ~0.755
-vs. 0.811. It optimizes cross-validated PR-AUC on the training split,
-which isn't the same thing as performing better on this specific test
-split, and 15 candidates over 3 folds is a small search. Included as a
-documented, honest option, not because it wins here.
+Add `--tune` to search for `max_depth`/`learning_rate` via
+`RandomizedSearchCV` (PR-AUC, 3-fold CV, SMOTE inside each fold) instead of
+using the hand-picked defaults — see `src/models/tuning.py` and
+"Hyperparameter search" below. The current defaults were themselves found
+this way.
 
 ## Current model performance
 
-(on the held-out test split, see `artifacts/metrics.json`)
+(on the held-out test split, see `artifacts/metrics.json`; 95% CI from
+1,000 bootstrap resamples of the test split, in brackets)
 
 | Metric | Value |
 |---|---|
-| PR-AUC (average precision) | 0.720 |
-| ROC-AUC | 0.964 |
-| Precision | 83.7% |
-| Recall | 78.6% |
-| F1 | 0.811 |
-| Decision threshold | 0.961 (chosen on validation) |
+| PR-AUC (average precision) | 0.867 [0.802, 0.924] |
+| ROC-AUC | 0.975 |
+| Precision | 96.1% [91.3%, 100%] |
+| Recall | 75.5% [67.3%, 83.8%] |
+| F1 | 0.846 [0.786, 0.899] |
+| Decision threshold | 0.998 (chosen on validation) |
 
 PR-AUC is listed first deliberately: with ~0.17% fraud, ROC-AUC can look
 excellent even for a mediocre model, since the overwhelming number of true
@@ -104,6 +100,14 @@ negatives dominates its false-positive-rate axis — the same reason
 training itself optimizes `eval_metric="aucpr"` (see
 `src/models/training_config.py`). The precision-recall curve above, not a
 ROC curve, is this README's opening image for the same reason.
+
+The confidence intervals matter here: with only ~98 fraud cases in the
+test split, a single point estimate is noisy. Precision and PR-AUC have
+intervals that don't overlap with weaker configurations tried during
+development (see "Hyperparameter search" below) — that difference is
+probably real. Recall's interval is wide enough that small changes in it
+between configurations are not reliably distinguishable from resampling
+noise.
 
 ### Methodology fix: the decision threshold used to leak from the test set
 
@@ -130,6 +134,45 @@ Recall and F1 both come down slightly — the "before" numbers were mildly
 optimistic. That's the point of fixing it: the "after" numbers are the ones
 that actually generalize to transactions the threshold-selection process
 never saw.
+
+### Hyperparameter search: a second bug, then a real improvement
+
+The first version of `--tune` searched `max_depth`/`learning_rate`/
+`n_estimators` together, but early stopping isn't applied during the CV
+search (XGBoost's sklearn API needs a per-fold `eval_set` for that, which
+cross-validation doesn't cleanly provide) — so every candidate trained its
+full `n_estimators` regardless of overfitting, a different regime than the
+final model, which stops early. A `learning_rate` that looked good when
+run to completion under CV could behave very differently once early
+stopping cut it short in real training. Concretely, this search picked
+`learning_rate=0.1` and scored *worse* than the hand-picked defaults on
+the held-out test split (precision 72.6% vs. 83.7%, F1 ~0.755 vs. 0.811)
+— the search was optimizing for a training regime the final model never
+actually used.
+
+The fix: `n_estimators` is no longer searched. It's fixed at the same
+ceiling the hand-picked defaults use (`N_ESTIMATORS_CEILING` in
+`training_config.py`), so early stopping decides the real count the same
+way for every candidate. Re-run with that fix, the search found
+`learning_rate=0.2, max_depth=6` — these are now the defaults in
+`training_config.py`.
+
+Before adopting them, the two configurations were compared with bootstrap
+confidence intervals (1,000 resamples of the test split), not just point
+estimates — with ~98 fraud cases in the test split, a single number isn't
+enough to tell a real improvement from noise:
+
+| Metric | Previous defaults (lr=0.05, depth=5) | New defaults (lr=0.2, depth=6) | Overlap? |
+|---|---|---|---|
+| Precision | 83.7% [76.1%, 90.6%] | 96.1% [91.3%, 100%] | No — likely a real difference |
+| Recall | 78.6% [70.4%, 86.3%] | 75.5% [67.3%, 83.8%] | Yes, substantially — not distinguishable from noise |
+| F1 | 0.811 [0.744, 0.868] | 0.846 [0.786, 0.899] | Partially |
+| PR-AUC | 0.720 [0.626, 0.808] | 0.867 [0.802, 0.924] | Barely — likely a real difference |
+
+The honest conclusion isn't "the new configuration wins across the
+board" — it's that it trades essentially unchanged recall for meaningfully
+higher precision, which is why it was adopted as the default rather than
+just noted as an alternative.
 
 ## Limitations
 

@@ -60,6 +60,71 @@ def find_optimal_threshold(model, X_val: np.ndarray, y_val: np.ndarray) -> float
     return threshold
 
 
+def bootstrap_confidence_intervals(
+    y_test: np.ndarray,
+    y_proba: np.ndarray,
+    threshold: float,
+    n_bootstrap: int = 1000,
+    random_state: int = 42,
+) -> dict:
+    """
+    Bootstrap 95% confidence intervals for precision, recall, F1, and
+    PR-AUC, by resampling the test set (with replacement) n_bootstrap times.
+
+    With only ~100 fraud cases in a test split this size, point estimates
+    for these metrics are noisy — a difference like "83.7% vs 72.6%
+    precision" between two models needs a confidence interval before it
+    can be trusted as a real difference rather than sampling noise.
+
+    Args:
+        y_test: True labels
+        y_proba: Predicted probabilities for the positive class
+        threshold: Fixed decision threshold — held constant across
+            resamples, not re-searched per resample
+        n_bootstrap: Number of bootstrap resamples
+        random_state: Seed for reproducibility
+
+    Returns:
+        Dict mapping each metric name to a [2.5th percentile, 97.5th
+        percentile] pair.
+    """
+    y_test = np.asarray(y_test)
+    y_proba = np.asarray(y_proba)
+    rng = np.random.RandomState(random_state)
+    n = len(y_test)
+
+    precisions, recalls, f1s, pr_aucs = [], [], [], []
+    for _ in range(n_bootstrap):
+        idx = rng.randint(0, n, n)
+        yt, yp = y_test[idx], y_proba[idx]
+        if yt.sum() == 0 or yt.sum() == len(yt):
+            continue  # degenerate resample (no positives, or all positives) — skip
+
+        pred = (yp >= threshold).astype(int)
+        tp = int(((pred == 1) & (yt == 1)).sum())
+        fp = int(((pred == 1) & (yt == 0)).sum())
+        fn = int(((pred == 0) & (yt == 1)).sum())
+
+        precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+        recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+        f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
+
+        precisions.append(precision)
+        recalls.append(recall)
+        f1s.append(f1)
+        pr_aucs.append(average_precision_score(yt, yp))
+
+    def percentile_range(values):
+        return [float(np.percentile(values, 2.5)), float(np.percentile(values, 97.5))]
+
+    return {
+        "precision_ci95": percentile_range(precisions),
+        "recall_ci95": percentile_range(recalls),
+        "f1_ci95": percentile_range(f1s),
+        "pr_auc_ci95": percentile_range(pr_aucs),
+    }
+
+
 def evaluate_model(
     model,
     X_test: np.ndarray,
@@ -109,6 +174,9 @@ def evaluate_model(
     recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
     f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
 
+    confidence_intervals = bootstrap_confidence_intervals(y_test, y_proba, threshold)
+    logger.info(f"95% CI (bootstrap): {confidence_intervals}")
+
     metrics = {
         "threshold": threshold,
         "precision": float(precision),
@@ -119,6 +187,7 @@ def evaluate_model(
         "confusion_matrix": {
             "tp": int(tp), "tn": int(tn), "fp": int(fp), "fn": int(fn),
         },
+        "confidence_intervals": confidence_intervals,
     }
 
     with open(metrics_path, "w") as f:

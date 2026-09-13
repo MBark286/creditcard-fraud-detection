@@ -144,12 +144,21 @@ def test_evaluate_model_writes_expected_metrics_schema(tmp_path, synthetic_csv):
         model, X_test_s, y_test, threshold, tmp_path / "metrics.json", tmp_path / "pr.png"
     )
 
-    for key in ("threshold", "precision", "recall", "f1", "roc_auc", "pr_auc", "confusion_matrix"):
+    expected_keys = (
+        "threshold", "precision", "recall", "f1", "roc_auc", "pr_auc",
+        "confusion_matrix", "confidence_intervals",
+    )
+    for key in expected_keys:
         assert key in metrics
     assert metrics["threshold"] == threshold
     assert 0.0 <= metrics["roc_auc"] <= 1.0
     assert 0.0 <= metrics["pr_auc"] <= 1.0
     assert set(metrics["confusion_matrix"]) == {"tp", "tn", "fp", "fn"}
+    assert set(metrics["confidence_intervals"]) == {
+        "precision_ci95", "recall_ci95", "f1_ci95", "pr_auc_ci95",
+    }
+    for lo, hi in metrics["confidence_intervals"].values():
+        assert 0.0 <= lo <= hi <= 1.0
     assert (tmp_path / "pr.png").exists()
     # Sanity: the synthetic fraud pattern is strongly separable, so a model
     # trained on it should do meaningfully better than random guessing.
@@ -230,7 +239,6 @@ def test_tune_hyperparameters_returns_a_valid_choice_from_the_search_space(synth
     # n_iter kept small so this test runs in a couple seconds, not minutes.
     best = tune_hyperparameters(X_train_s, y_train, random_state=42, n_iter=3)
 
-    assert set(best) == {"max_depth", "learning_rate", "n_estimators"}
+    assert set(best) == {"max_depth", "learning_rate"}
     assert best["max_depth"] in PARAM_DISTRIBUTIONS["clf__max_depth"]
     assert best["learning_rate"] in PARAM_DISTRIBUTIONS["clf__learning_rate"]
-    assert best["n_estimators"] in PARAM_DISTRIBUTIONS["clf__n_estimators"]
