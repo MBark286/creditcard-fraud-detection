@@ -22,6 +22,13 @@ class SmartSyntheticGenerator:
     - V4: Positive values
     - Amount: Bimodal distribution (very small OR very large)
 
+    Caveat: each feature is sampled independently (its own marginal
+    distribution) — there's no joint/covariance structure between V1-V28
+    like real transactions have. Predictions on this data demonstrate that
+    the API and model pipeline work end to end; they say nothing about the
+    model's real-world accuracy, which is only measured on the actual
+    Kaggle test split (see artifacts/metrics.json).
+
     Attributes:
         random_state: Random seed for reproducibility
         rng: NumPy random generator instance

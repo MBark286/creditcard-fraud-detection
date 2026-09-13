@@ -1,7 +1,7 @@
 """
 Models module: ML training pipeline.
 """
-from .evaluator import evaluate_model
+from .evaluator import evaluate_model, find_optimal_threshold
 from .features import create_features_pipeline
 from .preprocessor import load_and_split_data
 from .trainer import train_model
@@ -13,6 +13,7 @@ __all__ = [
     "load_and_split_data",
     "create_features_pipeline",
     "train_model",
+    "find_optimal_threshold",
     "evaluate_model",
     "tune_hyperparameters",
 ]
