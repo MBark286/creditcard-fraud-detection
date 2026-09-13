@@ -22,6 +22,7 @@ from src.models import (
     TrainingConfig,
     create_features_pipeline,
     evaluate_model,
+    find_optimal_threshold,
     load_and_split_data,
     train_model,
     tune_hyperparameters,
@@ -89,7 +90,11 @@ def main() -> None:
         cfg.model_path,
     )
 
-    metrics = evaluate_model(model, X_test_trans, y_test, cfg.metrics_path, cfg.roc_curve_path)
+    # Threshold is chosen on validation, never on test — see find_optimal_threshold().
+    threshold = find_optimal_threshold(model, X_val_trans, y_val)
+    metrics = evaluate_model(
+        model, X_test_trans, y_test, threshold, cfg.metrics_path, cfg.pr_curve_path
+    )
 
     print("Training complete.")
     if args.tune:
@@ -99,6 +104,7 @@ def main() -> None:
     print(f"  Feature names: {cfg.feature_names_path}")
     print(f"  Metrics:       {cfg.metrics_path}")
     print(f"  ROC-AUC:       {metrics['roc_auc']:.4f}")
+    print(f"  PR-AUC:        {metrics['pr_auc']:.4f}")
     print(f"  Threshold:     {metrics['threshold']:.4f}")
     print(f"  Precision:     {metrics['precision']:.4f}")
     print(f"  Recall:        {metrics['recall']:.4f}")

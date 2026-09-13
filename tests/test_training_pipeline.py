@@ -10,7 +10,7 @@ import joblib
 import numpy as np
 import pytest
 
-from src.models.evaluator import evaluate_model
+from src.models.evaluator import evaluate_model, find_optimal_threshold
 from src.models.features import create_features_pipeline
 from src.models.preprocessor import load_and_split_data
 from src.models.trainer import train_model
@@ -91,6 +91,43 @@ def test_train_model_produces_a_working_classifier(tmp_path, synthetic_csv):
     assert ((proba >= 0) & (proba <= 1)).all()
 
 
+def test_evaluate_model_reports_at_the_given_threshold_not_a_searched_one(tmp_path):
+    """
+    Regression test for the threshold-leakage bug: evaluate_model() used to
+    search precision_recall_curve() on the TEST set itself and report
+    metrics at whatever threshold that search found — meaning the reported
+    numbers were biased by having tuned a hyperparameter (the threshold) on
+    the same data used to evaluate it. evaluate_model() must now take a
+    threshold as an argument and report metrics AT THAT THRESHOLD, not
+    search for a different (better-looking) one.
+    """
+
+    class _StubModel:
+        def predict_proba(self, X):
+            # Fixed probabilities: 0.9 for the first two rows, 0.1 for the
+            # rest — chosen so different thresholds give different, easily
+            # hand-computed confusion matrices.
+            proba = np.array([0.9, 0.9, 0.1, 0.1, 0.1])
+            return np.column_stack([1 - proba, proba])
+
+    X_test = np.zeros((5, 3))
+    y_test = np.array([1, 0, 1, 0, 0])
+
+    # An arbitrary, deliberately non-optimal threshold — evaluate_model must
+    # honor it exactly rather than silently substituting a searched one.
+    threshold = 0.5
+    metrics = evaluate_model(
+        _StubModel(), X_test, y_test, threshold, tmp_path / "metrics.json", tmp_path / "pr.png"
+    )
+
+    # At threshold 0.5: predictions are [1, 1, 0, 0, 0] vs actual [1, 0, 1, 0, 0]
+    # -> tp=1 (row 0), fp=1 (row 1), fn=1 (row 2), tn=2 (rows 3, 4).
+    assert metrics["threshold"] == threshold
+    assert metrics["confusion_matrix"] == {"tp": 1, "tn": 2, "fp": 1, "fn": 1}
+    assert metrics["precision"] == pytest.approx(0.5)
+    assert metrics["recall"] == pytest.approx(0.5)
+
+
 def test_evaluate_model_writes_expected_metrics_schema(tmp_path, synthetic_csv):
     X_train, X_val, X_test, y_train, y_val, y_test = load_and_split_data(str(synthetic_csv))
     scaler = create_features_pipeline()
@@ -102,22 +139,24 @@ def test_evaluate_model_writes_expected_metrics_schema(tmp_path, synthetic_csv):
     X_res, y_res = SMOTE(random_state=42).fit_resample(X_train_s, y_train)
     model = train_model(X_res, y_res, X_val_s, y_val, FAST_PARAMS, tmp_path / "model.pkl")
 
+    threshold = find_optimal_threshold(model, X_val_s, y_val)
     metrics = evaluate_model(
-        model, X_test_s, y_test, tmp_path / "metrics.json", tmp_path / "roc.png"
+        model, X_test_s, y_test, threshold, tmp_path / "metrics.json", tmp_path / "pr.png"
     )
 
-    for key in ("threshold", "precision", "recall", "f1", "roc_auc", "confusion_matrix"):
+    for key in ("threshold", "precision", "recall", "f1", "roc_auc", "pr_auc", "confusion_matrix"):
         assert key in metrics
-    assert 0.0 <= metrics["threshold"] <= 1.0
+    assert metrics["threshold"] == threshold
     assert 0.0 <= metrics["roc_auc"] <= 1.0
+    assert 0.0 <= metrics["pr_auc"] <= 1.0
     assert set(metrics["confusion_matrix"]) == {"tp", "tn", "fp", "fn"}
-    assert (tmp_path / "roc.png").exists()
+    assert (tmp_path / "pr.png").exists()
     # Sanity: the synthetic fraud pattern is strongly separable, so a model
     # trained on it should do meaningfully better than random guessing.
     assert metrics["roc_auc"] > 0.8
 
 
-def test_evaluate_model_does_not_crash_when_optimal_f1_is_at_the_last_point(tmp_path):
+def test_find_optimal_threshold_does_not_crash_when_optimal_f1_is_at_the_last_point():
     """
     Regression test: precision_recall_curve() returns one fewer threshold
     than precision/recall (the last point has no threshold). If the
@@ -135,13 +174,11 @@ def test_evaluate_model_does_not_crash_when_optimal_f1_is_at_the_last_point(tmp_
             proba[-1] = 1.0
             return np.column_stack([1 - proba, proba])
 
-    y_test = np.array([0, 0, 0, 1])
-    X_test = np.zeros((4, 3))
+    y_val = np.array([0, 0, 0, 1])
+    X_val = np.zeros((4, 3))
 
-    metrics = evaluate_model(
-        _PerfectModel(), X_test, y_test, tmp_path / "metrics.json", tmp_path / "roc.png"
-    )
-    assert 0.0 <= metrics["threshold"] <= 1.0
+    threshold = find_optimal_threshold(_PerfectModel(), X_val, y_val)
+    assert 0.0 <= threshold <= 1.0
 
 
 def test_config_paths_match_what_the_api_loader_expects(tmp_path):
@@ -175,7 +212,10 @@ def test_full_pipeline_runs_end_to_end_on_synthetic_data(tmp_path, synthetic_csv
     X_res, y_res = SMOTE(random_state=42).fit_resample(X_train_s, y_train)
 
     model = train_model(X_res, y_res, X_val_s, y_val, cfg.model_params, cfg.model_path)
-    metrics = evaluate_model(model, X_test_s, y_test, cfg.metrics_path, cfg.roc_curve_path)
+    threshold = find_optimal_threshold(model, X_val_s, y_val)
+    metrics = evaluate_model(
+        model, X_test_s, y_test, threshold, cfg.metrics_path, cfg.pr_curve_path
+    )
 
     assert cfg.model_path.exists()
     assert cfg.metrics_path.exists()

@@ -23,7 +23,7 @@ class Config:
         self.scaler_path = self.artifacts_dir / "scaler.pkl"
         self.feature_names_path = self.artifacts_dir / "feature_names.json"
         self.metrics_path = self.artifacts_dir / "metrics.json"
-        self.roc_curve_path = self.artifacts_dir / "roc_curve.png"
+        self.pr_curve_path = self.artifacts_dir / "pr_curve.png"
 
         # XGBoost hyperparameters (tunable)
         self.model_params = {
