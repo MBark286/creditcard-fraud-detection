@@ -22,6 +22,7 @@ from src.models import (
     TrainingConfig,
     create_features_pipeline,
     evaluate_model,
+    export_onnx,
     find_optimal_threshold,
     load_and_split_data,
     train_model,
@@ -96,11 +97,15 @@ def main() -> None:
         model, X_test_trans, y_test, threshold, cfg.metrics_path, cfg.pr_curve_path
     )
 
+    export_onnx(scaler, model, feature_names, threshold, cfg.onnx_path, cfg.onnx_meta_path)
+
     print("Training complete.")
     if args.tune:
         print(f"  Tuned params:  {cfg.model_params}")
     print(f"  Model:         {cfg.model_path}")
     print(f"  Scaler:        {cfg.scaler_path}")
+    print(f"  ONNX model:    {cfg.onnx_path}")
+    print(f"  ONNX metadata: {cfg.onnx_meta_path}")
     print(f"  Feature names: {cfg.feature_names_path}")
     print(f"  Metrics:       {cfg.metrics_path}")
     print(f"  ROC-AUC:       {metrics['roc_auc']:.4f}")

@@ -6,12 +6,15 @@ real ~150MB Kaggle CSV, so these run in CI without any external data. This
 is also the test that would have caught the historical SMOTE/Pipeline
 AttributeError and the evaluator's IndexError risk.
 """
+import json
+
 import joblib
 import numpy as np
 import pytest
 
 from src.models.evaluator import evaluate_model, find_optimal_threshold
 from src.models.features import create_features_pipeline
+from src.models.onnx_export import export_onnx
 from src.models.preprocessor import load_and_split_data
 from src.models.trainer import train_model
 from src.models.training_config import Config
@@ -242,3 +245,52 @@ def test_tune_hyperparameters_returns_a_valid_choice_from_the_search_space(synth
     assert set(best) == {"max_depth", "learning_rate"}
     assert best["max_depth"] in PARAM_DISTRIBUTIONS["clf__max_depth"]
     assert best["learning_rate"] in PARAM_DISTRIBUTIONS["clf__learning_rate"]
+
+
+def test_export_onnx_produces_a_graph_matching_the_pickle_model(tmp_path, synthetic_csv):
+    """
+    Exports a small model trained on synthetic data and checks the ONNX
+    graph agrees with the pickle model it was converted from — the same
+    property tests/test_onnx_parity.py checks against the real production
+    artifacts, exercised here on a fast synthetic model so it runs in CI
+    without needing artifacts/model.onnx to already exist.
+    """
+    import onnxruntime as ort
+
+    from src.services.inference_backend import OnnxBackend, PickleBackend
+
+    X_train, X_val, X_test, y_train, y_val, y_test = load_and_split_data(str(synthetic_csv))
+    feature_names = list(X_train.columns)
+
+    scaler = create_features_pipeline()
+    X_train_s = scaler.fit_transform(X_train)
+    X_val_s = scaler.transform(X_val)
+
+    from imblearn.over_sampling import SMOTE
+    X_res, y_res = SMOTE(random_state=42).fit_resample(X_train_s, y_train)
+    model = train_model(X_res, y_res, X_val_s, y_val, FAST_PARAMS, tmp_path / "model.pkl")
+    threshold = find_optimal_threshold(model, X_val_s, y_val)
+
+    onnx_path = tmp_path / "model.onnx"
+    meta_path = tmp_path / "model_meta.json"
+    export_onnx(scaler, model, feature_names, threshold, onnx_path, meta_path)
+
+    assert onnx_path.exists()
+    assert meta_path.exists()
+
+    with open(meta_path) as f:
+        meta = json.load(f)
+    expected_keys = {
+        "onnx_sha256", "trained_at", "threshold", "feature_names",
+        "target_opset", "library_versions",
+    }
+    assert expected_keys <= set(meta)
+    assert meta["threshold"] == threshold
+    assert meta["feature_names"] == feature_names
+
+    pickle_backend = PickleBackend(scaler, model, feature_names)
+    onnx_backend = OnnxBackend(ort.InferenceSession(str(onnx_path)), feature_names)
+
+    pickle_proba = pickle_backend.predict_proba(X_test[feature_names])
+    onnx_proba = onnx_backend.predict_proba(X_test[feature_names])
+    assert np.abs(pickle_proba - onnx_proba).max() < 1e-4

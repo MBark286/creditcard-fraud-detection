@@ -40,26 +40,21 @@ def test_get_risk_level(probability, threshold, expected):
     assert FraudPredictor.get_risk_level(probability, threshold) == expected
 
 
-class _StubModel:
-    """Deterministic stand-in for a fitted classifier."""
+class _StubBackend:
+    """Deterministic stand-in for an InferenceBackend (onnx or pickle)."""
 
-    def predict_proba(self, X):
-        n = len(X)
-        return np.column_stack([np.full(n, 0.3), np.full(n, 0.7)])
+    def __init__(self, feature_names, fixed_proba=0.7):
+        self.feature_names = feature_names
+        self._fixed_proba = fixed_proba
 
-
-class _StubScaler:
-    """Deterministic stand-in for a fitted ColumnTransformer/scaler."""
-
-    def transform(self, df: pd.DataFrame):
-        return df.to_numpy()
+    def predict_proba(self, features_df: pd.DataFrame):
+        return np.full(len(features_df), self._fixed_proba)
 
 
 def test_predict_returns_expected_shape_and_types():
     features = np.zeros((1, 3))
-    result = FraudPredictor.predict(
-        features, _StubModel(), _StubScaler(), feature_names=["a", "b", "c"], threshold=0.5
-    )
+    backend = _StubBackend(feature_names=["a", "b", "c"])
+    result = FraudPredictor.predict(features, backend, threshold=0.5)
     assert result["prediction"] == 1
     assert result["probability"] == pytest.approx(0.7)
     assert result["risk_level"] == "HIGH"
@@ -68,17 +63,15 @@ def test_predict_returns_expected_shape_and_types():
 
 def test_predict_batch_flags_missing_columns():
     df = pd.DataFrame({"a": [1.0], "b": [2.0]})
+    backend = _StubBackend(feature_names=["a", "b", "c"])
     with pytest.raises(ValueError, match="Missing required columns"):
-        FraudPredictor.predict_batch(
-            df, _StubModel(), _StubScaler(), feature_names=["a", "b", "c"], threshold=0.5
-        )
+        FraudPredictor.predict_batch(df, backend, threshold=0.5)
 
 
 def test_predict_batch_returns_one_result_per_row():
     df = pd.DataFrame({"a": [0.0, 0.0], "b": [0.0, 0.0], "c": [0.0, 0.0]})
-    results = FraudPredictor.predict_batch(
-        df, _StubModel(), _StubScaler(), feature_names=["a", "b", "c"], threshold=0.5
-    )
+    backend = _StubBackend(feature_names=["a", "b", "c"])
+    results = FraudPredictor.predict_batch(df, backend, threshold=0.5)
     assert len(results) == 2
     assert [r["row"] for r in results] == [0, 1]
     assert all(r["prediction"] == 1 for r in results)

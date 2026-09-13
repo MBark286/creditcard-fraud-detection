@@ -3,6 +3,7 @@ Application configuration and settings.
 Centralizes all hardcoded values, paths, and environment variables.
 """
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -28,8 +29,16 @@ class Settings(BaseSettings):
     # Model artifacts
     MODEL_PATH: Path = ARTIFACTS_DIR / "model_data.pkl"
     SCALER_PATH: Path = ARTIFACTS_DIR / "scaler.pkl"
+    ONNX_MODEL_PATH: Path = ARTIFACTS_DIR / "model.onnx"
+    MODEL_META_PATH: Path = ARTIFACTS_DIR / "model_meta.json"
     FEATURE_NAMES_PATH: Path = ARTIFACTS_DIR / "feature_names.json"
     METRICS_PATH: Path = ARTIFACTS_DIR / "metrics.json"
+
+    # "onnx" is the default serving backend: a declarative, inspectable
+    # format instead of a pickle tied to exact Python/xgboost/sklearn
+    # versions. "pickle" is the documented fallback if ONNX ever fails to
+    # load — see ModelState.load_artifacts() in src/api/dependencies.py.
+    INFERENCE_BACKEND: Literal["onnx", "pickle"] = "onnx"
 
     # ===== MODEL SETTINGS =====
     DEFAULT_THRESHOLD: float = 0.42
