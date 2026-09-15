@@ -22,6 +22,13 @@ def test_parse_features_handles_commas():
     assert np.allclose(arr, 1.0)
 
 
+@pytest.mark.parametrize("bad_token", ["nan", "inf", "-inf", "Infinity"])
+def test_parse_features_rejects_non_finite_tokens(bad_token):
+    features = ["0.1"] * 28 + [bad_token]
+    with pytest.raises(ValueError, match="finite"):
+        FraudPredictor.parse_features(" ".join(features))
+
+
 @pytest.mark.parametrize(
     "probability,threshold,expected",
     [
@@ -75,3 +82,19 @@ def test_predict_batch_returns_one_result_per_row():
     assert len(results) == 2
     assert [r["row"] for r in results] == [0, 1]
     assert all(r["prediction"] == 1 for r in results)
+
+
+def test_predict_batch_rejects_nan_from_a_blank_csv_cell():
+    # pandas parses a blank cell as NaN with no error of its own; a CSV
+    # upload with one empty field must still be rejected before inference.
+    df = pd.DataFrame({"a": [1.0, np.nan], "b": [2.0, 3.0], "c": [4.0, 5.0]})
+    backend = _StubBackend(feature_names=["a", "b", "c"])
+    with pytest.raises(ValueError, match="finite"):
+        FraudPredictor.predict_batch(df, backend, threshold=0.5)
+
+
+def test_predict_batch_rejects_infinite_values():
+    df = pd.DataFrame({"a": [1.0, np.inf], "b": [2.0, 3.0], "c": [4.0, 5.0]})
+    backend = _StubBackend(feature_names=["a", "b", "c"])
+    with pytest.raises(ValueError, match="finite"):
+        FraudPredictor.predict_batch(df, backend, threshold=0.5)

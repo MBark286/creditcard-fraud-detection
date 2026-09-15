@@ -5,19 +5,19 @@
       "fp_cost": 5.0,
       "cost_optimal_threshold": 0.8542713567839196,
       "total_cost_at_cost_optimal": 1900.8900000000003,
-      "total_cost_at_f1_threshold": 10644.93
+      "total_cost_at_f1_threshold": 3277.35
     },
     "medium ($25)": {
       "fp_cost": 25.0,
       "cost_optimal_threshold": 0.8542713567839196,
       "total_cost_at_cost_optimal": 2140.8900000000003,
-      "total_cost_at_f1_threshold": 10644.93
+      "total_cost_at_f1_threshold": 3337.35
     },
     "high ($100)": {
       "fp_cost": 100.0,
       "cost_optimal_threshold": 0.8542713567839196,
       "total_cost_at_cost_optimal": 3040.8900000000003,
-      "total_cost_at_f1_threshold": 10644.93
+      "total_cost_at_f1_threshold": 3562.35
     }
   }
 }

@@ -19,12 +19,18 @@ def setup_ml_logging(name: str = "MLTrainer"):
         level=settings.LOG_LEVEL
     )
 
-    # File (artifacts/training.log)
-    logger.add(
-        settings.ARTIFACTS_DIR / "training.log",
-        rotation="1 week",
-        retention="30 days",
-        level="INFO"
-    )
+    # File (artifacts/training.log) — best-effort: importing this module
+    # (directly or via src.core) must not crash the whole process just
+    # because ARTIFACTS_DIR isn't writable (e.g. a read-only container).
+    # Console logging above still works either way.
+    try:
+        logger.add(
+            settings.ARTIFACTS_DIR / "training.log",
+            rotation="1 week",
+            retention="30 days",
+            level="INFO"
+        )
+    except OSError as e:
+        logger.warning(f"File logging disabled, could not open training.log: {e}")
 
     return logger.bind(module=name)

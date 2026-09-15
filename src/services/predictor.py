@@ -16,10 +16,16 @@ class FraudPredictor:
     def parse_features(features_str: str) -> np.ndarray:
         """Parse features from string format."""
         features_str = features_str.replace(",", " ")
+        # float() silently accepts "nan"/"inf"/"-inf" (and anything that
+        # overflows to infinity) without raising, so a NaN/Inf token here
+        # would otherwise reach the model as if it were valid data.
         features = [float(x.strip()) for x in features_str.split() if x.strip()]
 
         if len(features) != settings.N_FEATURES:
             raise ValueError(f"Expected {settings.N_FEATURES} features, got {len(features)}")
+
+        if not all(np.isfinite(f) for f in features):
+            raise ValueError("Features must all be finite numbers (no NaN/Infinity)")
 
         return np.array(features).reshape(1, -1)
 
@@ -82,7 +88,16 @@ class FraudPredictor:
         if missing:
             raise ValueError(f"Missing required columns: {missing}")
 
-        probabilities = backend.predict_proba(df[backend.feature_names])
+        feature_values = df[backend.feature_names]
+        # A blank cell in the uploaded CSV is parsed by pandas as NaN with
+        # no error of its own — reject it here rather than silently
+        # feeding a non-finite value into the model.
+        if not np.isfinite(feature_values.to_numpy(dtype=float)).all():
+            raise ValueError(
+                "Feature columns must all be finite numbers (no blank cells, NaN, or Infinity)"
+            )
+
+        probabilities = backend.predict_proba(feature_values)
 
         results = []
         for row_idx, proba in enumerate(probabilities):

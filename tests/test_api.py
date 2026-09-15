@@ -54,6 +54,23 @@ def test_predict_single_wrong_feature_count_returns_400(client):
     assert response.status_code == 400
 
 
+def test_predict_single_rejects_nan_token(client):
+    features = " ".join(["0.1"] * 28 + ["nan"])
+    response = client.post("/api/predict/single", json={"features": features})
+    assert response.status_code == 400
+    assert "finite" in response.json()["detail"]
+
+
+def test_read_index_returns_404_when_static_file_missing(client, monkeypatch, tmp_path):
+    from src.core import settings
+
+    # src/api/app.py does `from src.core import settings`, binding the same
+    # shared Settings object — mutating it here is visible there too.
+    monkeypatch.setattr(settings, "STATIC_DIR", tmp_path)
+    response = client.get("/")
+    assert response.status_code == 404
+
+
 def test_generate_csv_returns_requested_row_count(client):
     response = client.post("/api/generate/csv", json={"n_samples": 50, "fraud_rate": 0.2})
     assert response.status_code == 200
@@ -85,6 +102,39 @@ def test_predict_batch_rejects_csv_with_missing_columns(client):
     files = {"file": ("data.csv", io.BytesIO(b"a,b,c\n1,2,3\n"), "text/csv")}
     response = client.post("/api/predict/batch", files=files)
     assert response.status_code == 400
+
+
+def test_predict_batch_rejects_malformed_csv_as_invalid_csv(client):
+    """
+    Regression test: pandas.errors.ParserError is itself a ValueError
+    subclass, so a preceding `except ValueError` branch used to swallow it
+    before the more specific "Invalid CSV" handler could ever run. A row
+    with more fields than the header (the C parser's ParserError case)
+    must surface that specific message.
+    """
+    malformed = b"V1,V2,V3\n1,2,3\n4,5,6,7,8\n"
+    files = {"file": ("data.csv", io.BytesIO(malformed), "text/csv")}
+    response = client.post("/api/predict/batch", files=files)
+    assert response.status_code == 400
+    assert "Invalid CSV" in response.json()["detail"]
+
+
+def test_predict_batch_rejects_blank_cell_as_nan(client):
+    gen_response = client.post("/api/generate/csv", json={"n_samples": 30, "fraud_rate": 0.2})
+    csv_content = gen_response.json()["csv_content"]
+    # Blank out one Amount cell (second data row, last column) — pandas
+    # parses it as NaN with no error of its own.
+    lines = csv_content.splitlines()
+    fields = lines[2].split(",")
+    fields[-1] = ""
+    lines[2] = ",".join(fields)
+    broken_csv = "\n".join(lines).encode()
+
+    files = {"file": ("transactions.csv", io.BytesIO(broken_csv), "text/csv")}
+    response = client.post("/api/predict/batch", files=files)
+
+    assert response.status_code == 400
+    assert "finite" in response.json()["detail"]
 
 
 def test_generate_csv_rejects_out_of_range_n_samples(client):

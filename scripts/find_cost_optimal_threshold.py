@@ -24,11 +24,10 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.models.calibration import find_cost_optimal_threshold
+from src.models.calibration import cost_at_threshold, find_cost_optimal_threshold
 from src.models.evaluator import find_optimal_threshold
 from src.models.preprocessor import load_and_split_data
 
@@ -77,12 +76,16 @@ def main() -> None:
         cost_threshold, thresholds, costs = find_cost_optimal_threshold(
             y_test_arr, y_proba, fn_costs, fp_cost
         )
-        f1_idx = int(np.argmin(np.abs(thresholds - f1_threshold)))
+        # Evaluated exactly at f1_threshold, not the nearest of the sweep's
+        # 200 grid points — that grid is coarse enough to snap the real
+        # F1-optimal threshold to a neighboring point with a different
+        # false-positive count than production actually has.
+        cost_at_f1 = cost_at_threshold(y_test_arr, y_proba, fn_costs, fp_cost, f1_threshold)
         results["scenarios"][label] = {
             "fp_cost": fp_cost,
             "cost_optimal_threshold": cost_threshold,
             "total_cost_at_cost_optimal": float(costs.min()),
-            "total_cost_at_f1_threshold": float(costs[f1_idx]),
+            "total_cost_at_f1_threshold": cost_at_f1,
         }
         plt.plot(thresholds, costs, label=f"FP cost = {label}")
         plt.scatter([cost_threshold], [costs.min()], zorder=5)

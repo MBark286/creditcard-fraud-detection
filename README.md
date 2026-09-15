@@ -304,10 +304,14 @@ The diagram shows what the Brier scores above already suggested: SMOTE's
 highest-probability bin sits visibly below the diagonal (~0.67 predicted
 vs. ~0.51 observed) — its confidence is inflated, a known side effect of
 training on synthetically rebalanced data. `scale_pos_weight` tracks the
-diagonal closely (~0.93 predicted vs. ~0.82 observed). The linear baseline
-never gets confident at all, consistent with its much lower Brier score
-being a coincidence of never claiming much rather than being genuinely
-well calibrated.
+diagonal closely (~0.93 predicted vs. ~0.82 observed). The linear
+baseline never gets confident at all — its highest bin barely clears
+0.07 — and that's consistent with its much *higher* (worse) Brier score:
+with ~0.17% fraud, Brier score is dominated by how close to 0 a model
+gets on the overwhelming majority of true negatives, and a model that
+never commits strongly in either direction pays for that on every one of
+them, even though it isn't confidently wrong the way SMOTE's inflated
+tail is.
 
 ### Picking an operating threshold by cost, not F1
 
@@ -324,15 +328,25 @@ illustrative values rather than presented as one guess):
 
 | FP cost assumption | Cost-optimal threshold | Cost at that threshold | Cost at the F1-optimal threshold (0.998) |
 |---|---|---|---|
-| Low ($5) | 0.854 | $1,901 | $10,645 |
-| Medium ($25) | 0.854 | $2,141 | $10,645 |
-| High ($100) | 0.854 | $3,041 | $10,645 |
+| Low ($5) | 0.854 | $1,901 | $3,277 |
+| Medium ($25) | 0.854 | $2,141 | $3,337 |
+| High ($100) | 0.854 | $3,041 | $3,562 |
 
-The F1-optimal threshold is expensive: at 0.998, the model only flags the
+(Cost at the F1-optimal threshold is evaluated exactly at 0.9979 via
+`cost_at_threshold()`, not read off the nearest of the sweep's 200 grid
+points — that grid is coarse enough to land on a neighboring threshold
+with a different false-positive count than production actually has.)
+
+The F1-optimal threshold is more expensive than the cost-optimal one at
+every FP-cost assumption tested — at 0.998, the model only flags the
 transactions it's almost perfectly sure about, which maximizes precision
-but lets through several mid-confidence frauds — including some with
-large amounts. Moving to 0.854 cuts expected cost by 70-82% across every
-FP-cost assumption tested.
+but lets through several mid-confidence frauds, including some with large
+amounts. Moving to 0.854 cuts expected cost by 15-42% depending on the
+FP-cost assumption: more of the savings come from avoiding those missed
+frauds than from the 3 false positives already present at the F1-optimal
+threshold, so a higher assumed FP cost shrinks (not grows) the relative
+benefit of moving to 0.854, since the F1-optimal threshold's own cost
+rises with it too.
 
 The optimal threshold landing on exactly the same value across all three
 FP-cost assumptions isn't a sign the assumption doesn't matter in

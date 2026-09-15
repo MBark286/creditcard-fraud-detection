@@ -5,7 +5,10 @@ Centralizes all hardcoded values, paths, and environment variables.
 from pathlib import Path
 from typing import Literal
 
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_LOG_LEVELS = {"TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"}
 
 
 class Settings(BaseSettings):
@@ -80,7 +83,70 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,  # Allow lowercase env vars
+        extra="ignore",  # a stray/renamed key in .env shouldn't crash startup
     )
+
+    @field_validator("CORS_ORIGINS", mode="before")
+    @classmethod
+    def _split_comma_separated(cls, value: object) -> object:
+        """
+        pydantic-settings expects list-typed env vars as JSON
+        (CORS_ORIGINS=["https://a.com"]) and rejects anything else. Accept
+        the more natural plain comma-separated form too
+        (CORS_ORIGINS=https://a.com,https://b.com), since that's how most
+        platform dashboards (e.g. Render's env-var UI) let you type a list.
+        """
+        if isinstance(value, str) and not value.strip().startswith("["):
+            return [origin.strip() for origin in value.split(",") if origin.strip()]
+        return value
+
+    @field_validator("LOG_LEVEL", mode="before")
+    @classmethod
+    def _normalize_log_level(cls, value: object) -> object:
+        """
+        loguru matches level names exactly and case-sensitively, so an
+        env var like LOG_LEVEL=debug would otherwise pass this field (a
+        plain str) and only fail later, inside logger.add(), with a
+        confusing crash unrelated to the actual typo. Normalize case here
+        and fail with a clear message at settings-construction time.
+        """
+        if isinstance(value, str):
+            normalized = value.strip().upper()
+            if normalized not in _LOG_LEVELS:
+                raise ValueError(f"LOG_LEVEL must be one of {sorted(_LOG_LEVELS)}, got {value!r}")
+            return normalized
+        return value
+
+    @model_validator(mode="after")
+    def _resolve_derived_paths(self) -> "Settings":
+        """
+        ARTIFACTS_DIR/STATIC_DIR and the artifact sub-paths below default
+        from BASE_DIR at class-definition time, so overriding BASE_DIR
+        alone via env var would otherwise leave every derived path
+        silently pointing at the original location. Recompute any derived
+        path that wasn't itself explicitly overridden, from the actual
+        (possibly overridden) parent directory.
+        """
+        fields_set = self.model_fields_set
+        if "BASE_DIR" in fields_set:
+            if "ARTIFACTS_DIR" not in fields_set:
+                self.ARTIFACTS_DIR = self.BASE_DIR / "artifacts"
+            if "STATIC_DIR" not in fields_set:
+                self.STATIC_DIR = self.BASE_DIR / "static"
+
+        artifact_children = {
+            "MODEL_PATH": "model_data.pkl",
+            "SCALER_PATH": "scaler.pkl",
+            "ONNX_MODEL_PATH": "model.onnx",
+            "MODEL_META_PATH": "model_meta.json",
+            "FEATURE_NAMES_PATH": "feature_names.json",
+            "METRICS_PATH": "metrics.json",
+        }
+        if "BASE_DIR" in fields_set or "ARTIFACTS_DIR" in fields_set:
+            for field_name, filename in artifact_children.items():
+                if field_name not in fields_set:
+                    setattr(self, field_name, self.ARTIFACTS_DIR / filename)
+        return self
 
 
 settings = Settings()
