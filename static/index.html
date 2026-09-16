@@ -548,7 +548,7 @@
                         <strong>Features:</strong> The model analyzes 28 PCA-transformed features + transaction amount to detect unusual patterns.
                     </p>
                     <p style="margin-bottom: 12px;">
-                        <strong>Decision Threshold:</strong> <span id="infoThreshold">-</span> - the score above which a transaction is flagged as fraud, chosen to maximize F1 on the test set.
+                        <strong>Decision Threshold:</strong> <span id="infoThreshold">-</span> - the score above which a transaction is flagged as fraud, chosen to maximize F1 on a held-out validation set (never the test set — see the README's "Methodology fix" section).
                     </p>
                     <h3 style="color: var(--text); margin: 25px 0 15px;">Risk Levels</h3>
                     <p style="margin-bottom: 12px; color: var(--text-secondary, #666); font-size: 0.9em;">
@@ -854,10 +854,11 @@
             batchPageSize = parseInt(newSize);
             currentBatchPage = 0;
             
+            const fraudDetected = batchResults.filter(r => r.prediction === 1).length;
             const summaryData = {
                 total_transactions: batchResults.length,
-                fraud_detected: batchResults.filter(r => r.prediction === 1).length,
-                fraud_rate: `${(100 * batchResults.filter(r => r.prediction === 1).length / batchResults.length).toFixed(2)}%`
+                fraud_detected: fraudDetected,
+                fraud_rate: `${(batchResults.length ? 100 * fraudDetected / batchResults.length : 0).toFixed(2)}%`
             };
             
             renderBatchPage(summaryData);
@@ -1057,6 +1058,7 @@
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
+            URL.revokeObjectURL(url);
         }
 
         // ===== ERROR HANDLING =====

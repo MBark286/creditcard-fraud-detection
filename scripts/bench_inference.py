@@ -87,10 +87,15 @@ def main() -> None:
     sample_row = make_sample_df(feature_names, 1)
     batch_df = make_sample_df(feature_names, N_BATCH_ROWS)
 
-    # Warm-up: onnxruntime's first call is measurably slower than steady state.
+    # Warm-up: onnxruntime's first call is measurably slower than steady
+    # state, and that first-touch cost is per input SHAPE (its execution
+    # plan/allocator can grow on first seeing a new shape) — warm up both
+    # the single-row and the batch shape, or the batch timing below would
+    # silently absorb the batch shape's one-time cost.
     for backend in (pickle_backend, onnx_backend):
         for _ in range(N_WARMUP):
             backend.predict_proba(sample_row)
+        backend.predict_proba(batch_df)
 
     results = {}
     for name, backend in (("pickle", pickle_backend), ("onnx", onnx_backend)):

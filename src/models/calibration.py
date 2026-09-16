@@ -38,9 +38,10 @@ def reliability_diagram_data(
     Args:
         y_true: True binary labels
         y_proba: Predicted probability of the positive class
-        n_bins: Number of log-spaced bins above the smallest positive
-            probability observed (plus one extra bin for exact zeros,
-            common with float32 underflow on very confident negatives)
+        n_bins: Total number of bins, including one reserved for exact
+            zeros (common with float32 underflow on very confident
+            negatives) — the remaining n_bins - 1 are log-spaced between
+            the smallest positive probability observed and 1.0.
 
     Returns:
         (mean_predicted, observed_rate, bin_counts) — one entry per
@@ -54,8 +55,10 @@ def reliability_diagram_data(
 
     log_edges = np.geomspace(floor, 1.0, n_bins)
     edges = np.concatenate([[0.0], log_edges])
-    # digitize against the interior edges; anything at or below `floor`
-    # (including exact zeros) falls into bin 0.
+    # digitize against the interior edges; only values strictly BELOW
+    # `floor` (i.e. exact zeros) fall into bin 0 — np.digitize's default
+    # right=False places a value exactly equal to `floor` into bin 1, the
+    # first real log-spaced bin, not bin 0.
     bin_ids = np.digitize(y_proba, edges[1:-1])
 
     mean_predicted, observed_rate, bin_counts = [], [], []
@@ -68,6 +71,30 @@ def reliability_diagram_data(
         bin_counts.append(int(mask.sum()))
 
     return np.array(mean_predicted), np.array(observed_rate), np.array(bin_counts)
+
+
+def cost_at_threshold(
+    y_true: np.ndarray,
+    y_proba: np.ndarray,
+    fn_costs: np.ndarray,
+    fp_cost: float,
+    threshold: float,
+) -> float:
+    """
+    Total expected cost of operating at one exact threshold — the same
+    per-threshold computation find_cost_optimal_threshold() sweeps, factored
+    out so a specific threshold of interest (e.g. the production F1-optimal
+    one) can be costed exactly, rather than approximated by the nearest
+    point on a coarse sweep grid.
+    """
+    y_true = np.asarray(y_true)
+    y_proba = np.asarray(y_proba)
+    fn_costs = np.asarray(fn_costs)
+
+    predicted_fraud = y_proba >= threshold
+    false_negative = (~predicted_fraud) & (y_true == 1)
+    false_positive = predicted_fraud & (y_true == 0)
+    return float(fn_costs[false_negative].sum() + false_positive.sum() * fp_cost)
 
 
 def find_cost_optimal_threshold(
@@ -100,18 +127,10 @@ def find_cost_optimal_threshold(
     Returns:
         (best_threshold, thresholds, total_cost_per_threshold)
     """
-    y_true = np.asarray(y_true)
-    y_proba = np.asarray(y_proba)
-    fn_costs = np.asarray(fn_costs)
-
     thresholds = np.linspace(0.0, 1.0, n_thresholds)
-    total_costs = np.empty(n_thresholds)
-
-    for i, t in enumerate(thresholds):
-        predicted_fraud = y_proba >= t
-        false_negative = (~predicted_fraud) & (y_true == 1)
-        false_positive = predicted_fraud & (y_true == 0)
-        total_costs[i] = fn_costs[false_negative].sum() + false_positive.sum() * fp_cost
+    total_costs = np.array(
+        [cost_at_threshold(y_true, y_proba, fn_costs, fp_cost, t) for t in thresholds]
+    )
 
     best_idx = int(np.argmin(total_costs))
     return float(thresholds[best_idx]), thresholds, total_costs

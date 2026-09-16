@@ -1,7 +1,7 @@
 """
 Models module: ML training pipeline.
 """
-from .calibration import find_cost_optimal_threshold, reliability_diagram_data
+from .calibration import cost_at_threshold, find_cost_optimal_threshold, reliability_diagram_data
 from .evaluator import evaluate_model, find_optimal_threshold
 from .features import create_features_pipeline
 from .onnx_export import export_onnx
@@ -21,4 +21,5 @@ __all__ = [
     "tune_hyperparameters",
     "reliability_diagram_data",
     "find_cost_optimal_threshold",
+    "cost_at_threshold",
 ]

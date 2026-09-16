@@ -17,6 +17,24 @@ from src.core import settings
 # under the same regime the hand-picked defaults do.
 N_ESTIMATORS_CEILING = 300
 
+# XGBoost hyperparameters. learning_rate/max_depth were found by `--tune`
+# (RandomizedSearchCV, PR-AUC, 3-fold CV; see src/models/tuning.py) after
+# fixing a bug where the search didn't account for early stopping — see
+# the README's "Hyperparameter search" section for the before/after and
+# confidence intervals. The one-off analysis scripts (scripts/run_ablation.py,
+# scripts/run_temporal_split_comparison.py) import this directly rather than
+# duplicating the literals, so they can't silently drift from production if
+# these are ever retuned.
+PRODUCTION_MODEL_PARAMS = {
+    "n_estimators": N_ESTIMATORS_CEILING,
+    "learning_rate": 0.2,
+    "max_depth": 6,
+    "random_state": settings.RANDOM_STATE,
+    "eval_metric": "aucpr",
+    "early_stopping_rounds": 20,
+    "verbosity": 0,
+}
+
 
 class Config:
     """Configuration for the training pipeline."""
@@ -34,17 +52,4 @@ class Config:
         self.metrics_path = self.artifacts_dir / "metrics.json"
         self.pr_curve_path = self.artifacts_dir / "pr_curve.png"
 
-        # XGBoost hyperparameters. learning_rate/max_depth were found by
-        # `--tune` (RandomizedSearchCV, PR-AUC, 3-fold CV; see
-        # src/models/tuning.py) after fixing a bug where the search didn't
-        # account for early stopping — see the README's "Hyperparameter
-        # search" section for the before/after and confidence intervals.
-        self.model_params = {
-            "n_estimators": N_ESTIMATORS_CEILING,
-            "learning_rate": 0.2,
-            "max_depth": 6,
-            "random_state": settings.RANDOM_STATE,
-            "eval_metric": "aucpr",
-            "early_stopping_rounds": 20,
-            "verbosity": 0,
-        }
+        self.model_params = dict(PRODUCTION_MODEL_PARAMS)

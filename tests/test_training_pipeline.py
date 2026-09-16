@@ -11,6 +11,7 @@ import json
 import joblib
 import numpy as np
 import pytest
+from sklearn.metrics import precision_recall_curve
 
 from src.models.evaluator import evaluate_model, find_optimal_threshold
 from src.models.features import create_features_pipeline
@@ -168,29 +169,50 @@ def test_evaluate_model_writes_expected_metrics_schema(tmp_path, synthetic_csv):
     assert metrics["roc_auc"] > 0.8
 
 
-def test_find_optimal_threshold_does_not_crash_when_optimal_f1_is_at_the_last_point():
+@pytest.mark.parametrize(
+    "y_val,proba",
+    [
+        # A single positive, perfectly separated: exercises the case the
+        # original regression test intended to cover.
+        (np.array([0, 0, 0, 1]), np.array([0.0, 0.0, 0.0, 1.0])),
+        # Only two unique probability values across the whole validation
+        # set -> precision_recall_curve() returns just 1 threshold but 2
+        # precision/recall points, the sharpest version of the length
+        # mismatch find_optimal_threshold has to handle correctly.
+        (np.array([0, 1, 0, 1, 0, 1]), np.array([0.2, 0.2, 0.2, 0.9, 0.2, 0.9])),
+        # No positives at all in y_val: every "recall" is undefined/0, so
+        # every F1 score collapses to 0 and the tie-break behavior matters.
+        (np.array([0, 0, 0, 0]), np.array([0.1, 0.4, 0.6, 0.9])),
+    ],
+)
+def test_find_optimal_threshold_picks_a_real_threshold_on_edge_case_curves(y_val, proba):
     """
-    Regression test: precision_recall_curve() returns one fewer threshold
-    than precision/recall (the last point has no threshold). If the
-    F1-optimal index lands on that last point, indexing into `thresholds`
-    without accounting for the offset raises IndexError.
+    Regression test for the evaluator's IndexError risk: precision_recall_curve()
+    returns one MORE precision/recall point than threshold (its last point,
+    precision=1/recall=0, has no corresponding threshold). find_optimal_threshold()
+    must discard that extra point before picking an index into `thresholds` —
+    dropping the `precision[:-1], recall[:-1]` slicing in src/models/evaluator.py
+    would misalign the two arrays for these inputs.
+
+    Checked directly against the real thresholds sklearn returns for each
+    input, rather than a single hand-picked case: a fixed example can pass
+    by coincidence (verified: the single-positive case above does NOT
+    actually exercise the out-of-bounds index, since the curve's synthetic
+    last point never wins the argmax), so the meaningful assertion is that
+    the returned threshold is always one of the genuine candidates.
     """
 
-    class _PerfectModel:
+    class _FixedProbaModel:
         def predict_proba(self, X):
-            # Perfectly separates the two classes at probability 1.0 for the
-            # single positive example, pushing the F1-optimal point to the
-            # curve's last entry (precision=1, recall=1, no threshold).
-            n = len(X)
-            proba = np.zeros(n)
-            proba[-1] = 1.0
             return np.column_stack([1 - proba, proba])
 
-    y_val = np.array([0, 0, 0, 1])
-    X_val = np.zeros((4, 3))
+    X_val = np.zeros((len(y_val), 3))
+    _, _, real_thresholds = precision_recall_curve(y_val, proba)
 
-    threshold = find_optimal_threshold(_PerfectModel(), X_val, y_val)
+    threshold = find_optimal_threshold(_FixedProbaModel(), X_val, y_val)
+
     assert 0.0 <= threshold <= 1.0
+    assert len(real_thresholds) == 0 or threshold in real_thresholds
 
 
 def test_config_paths_match_what_the_api_loader_expects(tmp_path):

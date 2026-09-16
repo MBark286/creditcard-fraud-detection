@@ -31,20 +31,14 @@ from src.models.calibration import reliability_diagram_data
 from src.models.evaluator import bootstrap_confidence_intervals, find_optimal_threshold
 from src.models.features import create_features_pipeline
 from src.models.preprocessor import load_and_split_data
-from src.models.training_config import N_ESTIMATORS_CEILING
+from src.models.training_config import PRODUCTION_MODEL_PARAMS
 
-# Same learning_rate/max_depth as the production defaults (found by --tune)
-# — this ablation is about the imbalance-handling strategy, not re-tuning
-# tree hyperparameters for each variant separately.
-XGB_PARAMS = {
-    "n_estimators": N_ESTIMATORS_CEILING,
-    "learning_rate": 0.2,
-    "max_depth": 6,
-    "random_state": settings.RANDOM_STATE,
-    "eval_metric": "aucpr",
-    "early_stopping_rounds": 20,
-    "verbosity": 0,
-}
+# Imported, not duplicated: this ablation is about the imbalance-handling
+# strategy, not re-tuning tree hyperparameters for each variant separately,
+# and importing (rather than copying) the production values means this
+# script can't silently claim "production defaults" after they've actually
+# changed.
+XGB_PARAMS = PRODUCTION_MODEL_PARAMS
 
 
 def evaluate_variant(name, y_test, y_proba, threshold):

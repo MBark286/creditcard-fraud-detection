@@ -10,9 +10,18 @@ def test_reliability_diagram_bins_cover_all_rows():
 
     mean_predicted, observed_rate, bin_counts = reliability_diagram_data(y_true, y_proba, n_bins=10)
 
+    # Every row must land in exactly one bin — the only assertion here that
+    # isn't already guaranteed by construction (the function only ever
+    # appends to these three arrays together, for a bin it just measured,
+    # so their equal length and bin_counts > 0 hold for ANY binning logic,
+    # correct or not, as long as the empty-bin skip itself is intact).
     assert bin_counts.sum() == len(y_true)
-    assert len(mean_predicted) == len(observed_rate) == len(bin_counts)
-    assert (bin_counts > 0).all()
+    # Bins are built from log-spaced, strictly increasing probability
+    # edges, so mean predicted probability must be non-decreasing bin to
+    # bin — a real check that would catch reversed edges or rows
+    # misassigned across bin boundaries, unlike the tautological checks
+    # this replaces.
+    assert np.all(np.diff(mean_predicted) >= 0)
 
 
 def test_reliability_diagram_detects_a_well_calibrated_model():

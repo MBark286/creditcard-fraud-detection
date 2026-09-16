@@ -36,20 +36,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.core import settings
 from src.models.evaluator import bootstrap_confidence_intervals, find_optimal_threshold
 from src.models.features import create_features_pipeline
-from src.models.training_config import N_ESTIMATORS_CEILING
+from src.models.training_config import PRODUCTION_MODEL_PARAMS
 
-# Same hyperparameters as production and the SMOTE-vs-scale_pos_weight
-# ablation (scripts/run_ablation.py) — isolates the split strategy as the
-# only variable.
-XGB_PARAMS = {
-    "n_estimators": N_ESTIMATORS_CEILING,
-    "learning_rate": 0.2,
-    "max_depth": 6,
-    "random_state": settings.RANDOM_STATE,
-    "eval_metric": "aucpr",
-    "early_stopping_rounds": 20,
-    "verbosity": 0,
-}
+# Imported, not duplicated: same hyperparameters as production and the
+# SMOTE-vs-scale_pos_weight ablation (scripts/run_ablation.py) — isolates
+# the split strategy as the only variable, and can't silently drift from
+# production if these are ever retuned.
+XGB_PARAMS = PRODUCTION_MODEL_PARAMS
 
 TEST_SIZE = 0.2
 VAL_SIZE = 0.1
