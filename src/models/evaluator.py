@@ -218,6 +218,14 @@ def evaluate_model(
     baseline = float(y_test.mean())
     plt.figure(figsize=(8, 6))
     plt.plot(recall_curve, precision_curve, label=f"PR curve (AP = {pr_auc:.3f})")
+    # The curve's sharp precision collapse (recall ~0.72 to ~0.95) is real
+    # model behavior at this class imbalance, not something to hide with a
+    # zoom — but a reader has no way to tell where production actually
+    # operates on it without this marker.
+    plt.scatter(
+        [recall], [precision], color="red", zorder=5,
+        label=f"Production threshold ({threshold:.3f})",
+    )
     plt.axhline(
         baseline, color="k", linestyle="--", label=f"Baseline (fraud rate = {baseline:.4f})"
     )

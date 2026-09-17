@@ -83,8 +83,16 @@ def main() -> None:
 
     results: dict[str, Any] = {"f1_optimal_threshold": f1_threshold, "scenarios": {}}
 
-    plt.figure(figsize=(9, 6))
-    visible_costs = []
+    # Two panels, not one: the cost-optimal threshold (~0.91) and the
+    # F1-optimal one (~0.998) sit under 0.1 apart on a 0-1 axis, which reads
+    # as "the same point" in a single full-range plot. The left panel keeps
+    # that full range (the "cost stays low and flat almost everywhere" shape
+    # is real information); the right panel zooms to [0.85, 1.0] so the gap
+    # between the two thresholds is actually visible.
+    fig, (ax_full, ax_zoom) = plt.subplots(1, 2, figsize=(14, 6))
+    thresholds = np.linspace(0.0, 1.0, 200)
+    all_costs = []
+    annotated_thresholds: set[float] = set()
     for label, fp_cost in FALSE_POSITIVE_COST_SCENARIOS.items():
         # Selected on validation, never on test - see the module docstring.
         cost_threshold, _, _ = find_cost_optimal_threshold(
@@ -93,7 +101,6 @@ def main() -> None:
         # The plotted curve and both reported costs are test-split cost,
         # evaluated exactly at each threshold of interest rather than
         # snapped to the nearest of a sweep grid's points.
-        thresholds = np.linspace(0.0, 1.0, 200)
         costs = np.array(
             [cost_at_threshold(y_test_arr, y_proba, fn_costs, fp_cost, t) for t in thresholds]
         )
@@ -107,27 +114,70 @@ def main() -> None:
             "total_cost_at_cost_optimal": cost_at_cost_optimal,
             "total_cost_at_f1_threshold": cost_at_f1,
         }
-        plt.plot(thresholds, costs, label=f"FP cost = {label}")
-        plt.scatter([cost_threshold], [cost_at_cost_optimal], zorder=5)
-        visible_costs.append(costs[thresholds >= 0.05])
+        all_costs.append(costs)
+        for ax in (ax_full, ax_zoom):
+            (line,) = ax.plot(thresholds, costs, label=f"FP cost = {label}")
+            ax.scatter([cost_threshold], [cost_at_cost_optimal], color=line.get_color(), zorder=5)
 
-    plt.axvline(
-        f1_threshold, color="k", linestyle="--", label=f"F1-optimal threshold ({f1_threshold:.3f})"
-    )
-    plt.xlabel("Decision threshold")
-    plt.ylabel("Total cost on test split ($)")
-    plt.title("Expected Cost vs Decision Threshold")
-    plt.legend()
-    plt.grid(True, alpha=0.3)
+        # Label each distinct cost-optimal threshold once on the zoomed
+        # panel — the three FP-cost scenarios often land on the same one
+        # (see the plateau note below), and three overlapping labels read
+        # worse than one.
+        rounded = round(cost_threshold, 4)
+        if rounded not in annotated_thresholds:
+            annotated_thresholds.add(rounded)
+            # Offset in points, not data units: `costs` here is the full
+            # 0-1 sweep, whose max sits near threshold 0 (almost every
+            # transaction flagged) at two to three orders of magnitude
+            # above anything visible in the zoomed panel - a data-unit
+            # offset scaled off it would place this annotation far outside
+            # the axes' actual range.
+            ax_zoom.annotate(
+                f"cost-optimal\n{cost_threshold:.3f}",
+                xy=(cost_threshold, cost_at_cost_optimal),
+                xytext=(-15, 35),
+                textcoords="offset points",
+                fontsize=8,
+                ha="right",
+                arrowprops={"arrowstyle": "->", "lw": 0.8},
+            )
+
+    for ax in (ax_full, ax_zoom):
+        ax.axvline(
+            f1_threshold, color="k", linestyle="--",
+            label=f"F1-optimal threshold ({f1_threshold:.3f})",
+        )
+        ax.set_xlabel("Decision threshold")
+        ax.grid(True, alpha=0.3)
+
     # Below ~threshold 0.05, almost every transaction is flagged and cost
     # explodes into the millions (nearly the whole test split becomes a
     # false positive) — that region swamps the y-axis and hides the part
     # of the curve that actually matters for picking an operating point.
-    plt.xlim(0.05, 1.0)
-    plt.ylim(0, max(c.max() for c in visible_costs) * 1.05)
+    visible_costs = [c[thresholds >= 0.05] for c in all_costs]
+    ax_full.set_ylabel("Total cost on test split ($)")
+    ax_full.set_title("Full range")
+    ax_full.legend(fontsize=8)
+    ax_full.set_xlim(0.05, 1.0)
+    ax_full.set_ylim(0, max(c.max() for c in visible_costs) * 1.05)
+
+    zoom_costs = [c[thresholds >= 0.85] for c in all_costs]
+    zoom_ymax = max(c.max() for c in zoom_costs) * 1.2
+    ax_zoom.set_title("Zoomed to [0.85, 1.0] — where the two thresholds diverge")
+    ax_zoom.set_xlim(0.85, 1.0)
+    ax_zoom.set_ylim(0, zoom_ymax)
+    ax_zoom.annotate(
+        f"F1-optimal\n{f1_threshold:.3f}",
+        xy=(f1_threshold, 0),
+        xytext=(f1_threshold - 0.025, zoom_ymax * 0.9),
+        fontsize=8,
+        ha="right",
+    )
+
+    fig.suptitle("Expected Cost vs Decision Threshold")
     cost_curve_path = output_dir / "cost_curve.png"
-    plt.savefig(cost_curve_path, dpi=300, bbox_inches="tight")
-    plt.close()
+    fig.savefig(cost_curve_path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
 
     results_path = output_dir / "cost_analysis.json"
     with open(results_path, "w") as f:
