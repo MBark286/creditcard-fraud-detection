@@ -479,7 +479,8 @@
             <div id="batch" class="tab-content">
                 <div class="info-box">
                     <strong>Batch File Processing</strong><br>
-                    Upload a CSV with 29 columns (V1-V28 + Amount). Supports both with/without headers.
+                    Upload a CSV with a header row naming the 29 columns (V1-V28 + Amount). Extra columns are ignored.<br>
+                    <em>Limit: 20,000 rows / 15MB per upload.</em>
                 </div>
 
                 <div class="form-group">
@@ -502,7 +503,7 @@
             <div id="generate" class="tab-content">
                 <div class="info-box">
                     <strong>Generate Synthetic CSV Data</strong><br>
-                    Create test datasets with realistic fraud patterns. Download as CSV.
+                    Create test datasets shaped by this dataset's real per-class statistics. Download as CSV.
                     <br><em>For demoing the API end to end, not a measure of model accuracy —
                     each feature is sampled independently, so this data doesn't have the
                     correlations real transactions have.</em>
@@ -557,7 +558,7 @@
                     <ul style="margin-left: 20px; margin-bottom: 20px;">
                         <li><span class="badge badge-success">LOW</span> Score below <span id="infoThresholdLow">-</span> (Legitimate transaction)</li>
                         <li><span class="badge badge-warning">MEDIUM</span> Score <span id="infoThresholdLow2">-</span> - <span id="infoThresholdHigh">-</span> (Suspicious, review recommended)</li>
-                        <li><span class="badge badge-danger">HIGH</span> Score <span id="infoThresholdHigh2">-</span> - 1.00 (Likely fraudulent, block transaction)</li>
+                        <li><span class="badge badge-danger">HIGH</span> Score <span id="infoThresholdHigh2">-</span> - 1.0000 (Likely fraudulent, block transaction)</li>
                     </ul>
                 </div>
             </div>
@@ -590,12 +591,15 @@
                 setText('infoRocAuc', health.roc_auc != null ? health.roc_auc.toFixed(3) : 'n/a');
                 if (health.threshold != null) {
                     const threshold = health.threshold;
-                    const mediumFloor = threshold * 0.5; // must match MEDIUM_RISK_RATIO in src/core/config.py
+                    // Read from the API rather than hardcoded, so this stays correct if
+                    // MEDIUM_RISK_RATIO is overridden by environment variable.
+                    const ratio = health.medium_risk_ratio != null ? health.medium_risk_ratio : 0.5;
+                    const mediumFloor = threshold * ratio;
                     setText('infoThreshold', threshold.toFixed(4));
-                    setText('infoThresholdLow', mediumFloor.toFixed(2));
-                    setText('infoThresholdLow2', mediumFloor.toFixed(2));
-                    setText('infoThresholdHigh', threshold.toFixed(2));
-                    setText('infoThresholdHigh2', threshold.toFixed(2));
+                    setText('infoThresholdLow', mediumFloor.toFixed(4));
+                    setText('infoThresholdLow2', mediumFloor.toFixed(4));
+                    setText('infoThresholdHigh', threshold.toFixed(4));
+                    setText('infoThresholdHigh2', threshold.toFixed(4));
                 }
             } catch (error) {
                 console.warn('Could not load model info:', error);
@@ -692,8 +696,7 @@
                 });
 
                 if (!response.ok) {
-                    const error = await response.json();
-                    throw new Error(error.detail || 'Backend error');
+                    throw new Error(await extractErrorMessage(response));
                 }
 
                 const prediction = await response.json();
@@ -825,8 +828,7 @@
                 });
 
                 if (!response.ok) {
-                    const error = await response.json();
-                    throw new Error(error.detail || 'Backend error');
+                    throw new Error(await extractErrorMessage(response));
                 }
 
                 const result = await response.json();
@@ -991,11 +993,11 @@
                 const numSamples = parseInt(document.getElementById('numSamples').value);
                 const fraudRate = parseFloat(document.getElementById('fraudRate').value) / 100;
 
-                if (isNaN(numSamples) || numSamples < 10) {
-                    throw new Error('Samples must be at least 10');
+                if (isNaN(numSamples) || numSamples < 10 || numSamples > 100000) {
+                    throw new Error('Samples must be between 10 and 100,000');
                 }
-                if (isNaN(fraudRate) || fraudRate < 0 || fraudRate > 1) {
-                    throw new Error('Fraud rate must be 0-100%');
+                if (isNaN(fraudRate) || fraudRate < 0.001 || fraudRate > 1) {
+                    throw new Error('Fraud rate must be 0.1-100%');
                 }
 
                 const button = document.querySelector('#generate .button-primary');
@@ -1011,8 +1013,7 @@
                 });
 
                 if (!response.ok) {
-                    const error = await response.json();
-                    throw new Error(error.detail || 'Backend error');
+                    throw new Error(await extractErrorMessage(response));
                 }
 
                 const data = await response.json();
@@ -1062,6 +1063,33 @@
         }
 
         // ===== ERROR HANDLING =====
+        // Shared by every fetch call below. FastAPI's error body isn't
+        // always a simple {detail: string}: a 422 validation error's
+        // detail is a list of {loc, msg} objects, and an unhandled 500 or
+        // an upstream proxy error (e.g. during the free-tier cold start)
+        // isn't JSON at all - either case used to surface as a useless
+        // "[object Object]" or a JSON-parse error instead of what
+        // actually went wrong.
+        async function extractErrorMessage(response) {
+            const text = await response.text();
+            let body;
+            try {
+                body = JSON.parse(text);
+            } catch {
+                return `HTTP ${response.status} ${response.statusText}`;
+            }
+            const detail = body && body.detail;
+            if (Array.isArray(detail)) {
+                return detail
+                    .map(d => `${(d.loc || []).slice(1).join('.')}: ${d.msg}`)
+                    .join('; ');
+            }
+            if (typeof detail === 'string' && detail) {
+                return detail;
+            }
+            return 'Backend error';
+        }
+
         function showError(message) {
             const errorBox = document.getElementById('errorBox');
             errorBox.textContent = 'Error: ' + message;

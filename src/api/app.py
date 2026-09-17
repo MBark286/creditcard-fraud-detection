@@ -21,8 +21,12 @@ async def lifespan(app: FastAPI):
     try:
         model_state.load_artifacts()
         logger.success("Application startup complete")
-    except Exception as e:
-        logger.warning(f"Failed to load model artifacts: {e}")
+    except Exception:
+        # logger.exception, not .warning: this is the one failure path
+        # that decides whether the service can serve at all, and every
+        # other catch-all in this codebase (see src/api/endpoints.py)
+        # keeps its traceback the same way.
+        logger.exception("Failed to load model artifacts")
         logger.info("API running in degraded mode (no model)")
 
     yield

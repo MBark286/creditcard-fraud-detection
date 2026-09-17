@@ -1,7 +1,10 @@
 """
 Smart synthetic fraud transaction generator.
 
-Generates realistic fraud patterns based on XGBoost feature importance analysis.
+Generates transactions whose V1-V28 features are sampled per column from
+their real per-class mean/standard deviation, measured on the training
+data (artifacts/creditcard.csv) - not a shared standard normal, and not
+hand-picked values for a handful of columns.
 """
 
 
@@ -10,24 +13,74 @@ import pandas as pd
 
 from src.core import logger
 
+# Per-V-column mean and standard deviation, measured separately for the
+# fraud and non-fraud classes on the real training data. Ordered V1..V28.
+# A shared N(0, 1) for every column is wrong in two ways a prior version
+# of this generator got wrong: non-fraud standard deviations alone range
+# from 0.33 (V28) to 1.93 (V1), since PCA components' variances decrease
+# by construction; and fraud/non-fraud means diverge by real, varying
+# amounts across most columns, not just a hand-picked few - one previous
+# hand-picked "fraud indicator" (V13, mean -4.0) was checked against this
+# data and found to carry no separation at all (real fraud mean -0.11,
+# non-fraud 0.0002, Mann-Whitney AUC 0.475), while several columns not
+# previously singled out (V3, V7, V17 among them) separate as strongly as
+# the ones that were.
+_NORMAL_MEAN = [
+    0.0083, -0.0063, 0.0122, -0.0079, 0.0055, 0.0024, 0.0096, -0.0010,
+    0.0045, 0.0098, -0.0066, 0.0108, 0.0002, 0.0121, 0.0002, 0.0072,
+    0.0115, 0.0039, -0.0012, -0.0006, -0.0012, -0.0000, 0.0001, 0.0002,
+    -0.0001, -0.0001, -0.0003, -0.0001,
+]
+_NORMAL_STD = [
+    1.9298, 1.6361, 1.4594, 1.3993, 1.3570, 1.3299, 1.1788, 1.1613,
+    1.0894, 1.0442, 1.0031, 0.9459, 0.9951, 0.8970, 0.9151, 0.8448,
+    0.7495, 0.8249, 0.8117, 0.7694, 0.7167, 0.7237, 0.6215, 0.6058,
+    0.5207, 0.4822, 0.3998, 0.3296,
+]
+_FRAUD_MEAN = [
+    -4.7719, 3.6238, -7.0333, 4.5420, -3.1512, -1.3977, -5.5687, 0.5706,
+    -2.5811, -5.6769, 3.8002, -6.2594, -0.1093, -6.9717, -0.0929, -4.1399,
+    -6.6658, -2.2463, 0.6807, 0.3723, 0.7136, 0.0140, -0.0403, -0.1051,
+    0.0414, 0.0516, 0.1706, 0.0757,
+]
+_FRAUD_STD = [
+    6.7837, 4.2912, 7.1109, 2.8733, 5.3725, 1.8581, 7.2068, 6.7978,
+    2.5009, 4.8973, 2.6786, 4.6545, 1.1045, 4.2789, 1.0499, 3.8650,
+    6.9706, 2.8994, 1.5399, 1.3466, 3.8693, 1.4946, 1.5796, 0.5156,
+    0.7972, 0.4717, 1.3768, 0.5473,
+]
+
 
 class SmartSyntheticGenerator:
     """
-    Generate synthetic credit card transactions with realistic fraud patterns.
+    Generate synthetic credit card transactions shaped by the real data's
+    per-class statistics.
 
-    This generator creates transactions matching real-world fraud patterns
-    discovered through XGBoost feature importance analysis:
-    - V14: Strong negative values (critical fraud indicator)
-    - V12: Negative values (secondary indicator)
-    - V4: Positive values
-    - Amount: Bimodal distribution (very small OR very large)
+    Each of V1-V28 is sampled independently from its own measured
+    per-class mean/standard deviation (see _NORMAL_MEAN/_FRAUD_MEAN
+    above) - there's no joint/covariance structure between them like
+    real transactions have, and Amount is drawn from a simplified
+    distribution shape (below), not the real one. Predictions on this
+    data demonstrate that the API and model pipeline work end to end;
+    they say nothing about the model's real-world accuracy, which is
+    only measured on the actual Kaggle test split (see
+    artifacts/metrics.json).
 
-    Caveat: each feature is sampled independently (its own marginal
-    distribution) — there's no joint/covariance structure between V1-V28
-    like real transactions have. Predictions on this data demonstrate that
-    the API and model pipeline work end to end; they say nothing about the
-    model's real-world accuracy, which is only measured on the actual
-    Kaggle test split (see artifacts/metrics.json).
+    That independence has a measurable cost, not just a theoretical one:
+    a real fraud row has several columns extreme AT ONCE (correlated),
+    which is a large part of what makes the model confident on it.
+    Sampling each column independently from the same real per-class
+    marginals loses that joint structure, so a generated fraud row
+    rarely lines up on every signal at once the way a real one does.
+    Measured on 20,000 freshly generated rows at a 10% fraud rate
+    (committed artifacts, real threshold): the production model flags
+    31.8% of the generated fraud rows, well below its 75.5% recall on
+    the real test split. An earlier version of this generator reported
+    91.9% here by hand-picking four columns' fraud means to be more
+    extreme than their real values (V14 at -10 against a real -6.97,
+    for instance) - closer to the real numbers made the generator more
+    honest and, as a side effect, made its fraud rows harder for the
+    model to catch.
 
     Attributes:
         random_state: Random seed for reproducibility
@@ -48,8 +101,9 @@ class SmartSyntheticGenerator:
         """
         Generate legitimate (non-fraudulent) transactions.
 
-        Normal transactions follow standard distributions:
-        - V1-V28: Standard normal (PCA components)
+        - V1-V28: each column independently normal, at its own measured
+          non-fraud mean/std (_NORMAL_MEAN/_NORMAL_STD above) - not a
+          shared standard normal.
         - Amount: Exponential distribution (most transactions < $200)
 
         Args:
@@ -60,8 +114,7 @@ class SmartSyntheticGenerator:
                 - features: (n, 29) array with V1-V28 + Amount
                 - labels: (n,) array of zeros (Class=0)
         """
-        # V1-V28: PCA features from original dataset (standard normal)
-        V = self.rng.normal(0, 1.0, (n, 28))
+        V = self.rng.normal(_NORMAL_MEAN, _NORMAL_STD, (n, 28))
 
         # Amount: Most transactions are small (<$200), exponential distribution
         Amount = np.abs(self.rng.exponential(50, n))
@@ -77,12 +130,10 @@ class SmartSyntheticGenerator:
         """
         Generate fraudulent transactions with realistic patterns.
 
-        Fraud patterns are based on XGBoost feature importance:
-        - V14 (index 13): Very negative (mean=-10, critical indicator)
-        - V12 (index 11): Negative (mean=-8)
-        - V4 (index 3): Positive (mean=6)
-        - V10 (index 9): Negative (mean=-5)
-        - V13 (index 12): Negative (mean=-4)
+        - V1-V28: each column independently normal, at its own measured
+          fraud-class mean/std (_FRAUD_MEAN/_FRAUD_STD above), which
+          already carries the real per-column separation from the
+          non-fraud class - no column needs a hand-picked override.
         - Amount: Bimodal (30% very small <$20, 70% large $50-$2000)
 
         Args:
@@ -93,15 +144,7 @@ class SmartSyntheticGenerator:
                 - features: (n, 29) array with V1-V28 + Amount
                 - labels: (n,) array of ones (Class=1)
         """
-        # Base PCA features
-        V = self.rng.normal(0, 1.0, (n, 28))
-
-        # Apply fraud patterns (discovered via XGBoost feature importance)
-        V[:, 13] = self.rng.normal(-10.0, 3.0, n)  # V14: Critical fraud indicator
-        V[:, 11] = self.rng.normal(-8.0, 2.5, n)  # V12: Secondary indicator
-        V[:, 3] = self.rng.normal(6.0, 2.0, n)  # V4: Positive correlation
-        V[:, 9] = self.rng.normal(-5.0, 2.0, n)  # V10: Negative correlation
-        V[:, 12] = self.rng.normal(-4.0, 1.5, n)  # V13: Negative correlation
+        V = self.rng.normal(_FRAUD_MEAN, _FRAUD_STD, (n, 28))
 
         # Amount: Bimodal distribution (small OR large, not medium)
         Amount = np.zeros(n)

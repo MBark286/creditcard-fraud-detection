@@ -8,7 +8,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from starlette.concurrency import run_in_threadpool
 
-from src.core import logger
+from src.core import logger, settings
 from src.services import FraudPredictor, SmartSyntheticGenerator
 
 from .dependencies import ModelState, get_model_state
@@ -25,6 +25,14 @@ from .schemas import (
 router = APIRouter()
 
 BATCH_PREVIEW_ROWS = 20
+# Neither limit alone is enough: bytes-per-row varies by more than an
+# order of magnitude depending on column values, so a byte cap without a
+# row cap (or vice versa) still lets an adversarial or just-large upload
+# through. Sized to keep peak memory for a batch request in the tens of
+# megabytes, comfortable headroom under a 512MB instance even with a
+# second request in flight - see the README's note on this endpoint.
+MAX_BATCH_BYTES = 15 * 1024 * 1024
+MAX_BATCH_ROWS = 20_000
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -36,6 +44,7 @@ async def health_check(state: ModelState = Depends(get_model_state)):
         scaler_loaded=state.backend is not None,
         inference_backend=state.backend_name,
         threshold=state.threshold if state.is_loaded else None,
+        medium_risk_ratio=settings.MEDIUM_RISK_RATIO,
         precision=state.metrics.get("precision"),
         recall=state.metrics.get("recall"),
         roc_auc=state.metrics.get("roc_auc"),
@@ -67,8 +76,33 @@ def predict_single(request: PredictionRequest, state: ModelState = Depends(get_m
         raise HTTPException(status_code=500, detail=f"Prediction error: {e}") from e
 
 
-def _parse_and_predict_batch(raw: bytes, backend, threshold) -> list[dict]:
+async def _read_capped(file: UploadFile, max_bytes: int) -> bytes:
+    """
+    Reads the upload in chunks, aborting as soon as it exceeds max_bytes,
+    so a large or adversarial upload is never fully buffered into memory
+    just to be rejected - a single `await file.read()` would defeat the
+    point of having a cap at all.
+    """
+    chunks = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"CSV upload exceeds the {max_bytes // (1024 * 1024)}MB limit",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _parse_and_predict_batch(raw: bytes, backend, threshold, max_rows: int) -> list[dict]:
     df = pd.read_csv(BytesIO(raw))
+    if len(df) > max_rows:
+        raise ValueError(f"CSV has {len(df)} rows, exceeding the {max_rows}-row batch limit")
     return FraudPredictor.predict_batch(df, backend, threshold)
 
 
@@ -93,10 +127,15 @@ async def predict_batch(
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="Please upload a .csv file")
 
+    # Outside the try below on purpose: it raises HTTPException directly,
+    # and HTTPException is itself an Exception, so inside that block it
+    # would be caught and re-wrapped as a 500 by the catch-all below
+    # instead of propagating as the 413 it actually is.
+    raw = await _read_capped(file, MAX_BATCH_BYTES)
+
     try:
-        raw = await file.read()
         raw_results = await run_in_threadpool(
-            _parse_and_predict_batch, raw, state.backend, state.threshold
+            _parse_and_predict_batch, raw, state.backend, state.threshold, MAX_BATCH_ROWS
         )
         results = [BatchResult(**r) for r in raw_results]
 
