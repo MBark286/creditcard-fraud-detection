@@ -8,8 +8,8 @@ from .logging import setup_ml_logging
 logger = setup_ml_logging(name="FraudSentinel")
 
 __all__ = [
-    "settings",
     "Settings",
-    "setup_ml_logging",
     "logger",
+    "settings",
+    "setup_ml_logging",
 ]

@@ -28,7 +28,6 @@ class BatchPredictionResponse(BaseModel):
     total_transactions: int
     fraud_detected: int
     fraud_rate: str
-    results_preview: list[BatchResult]
     all_results: list[BatchResult]
 
 

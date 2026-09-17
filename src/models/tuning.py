@@ -14,7 +14,7 @@ from sklearn.model_selection import RandomizedSearchCV, StratifiedKFold
 from src.core import logger
 from src.models.training_config import N_ESTIMATORS_CEILING
 
-PARAM_DISTRIBUTIONS = {
+PARAM_DISTRIBUTIONS: dict[str, list[int] | list[float]] = {
     "clf__max_depth": [3, 4, 5, 6, 7],
     "clf__learning_rate": [0.01, 0.03, 0.05, 0.1, 0.2],
 }

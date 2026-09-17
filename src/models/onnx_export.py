@@ -39,9 +39,13 @@ def export_onnx(
 ) -> None:
     """
     Convert the fitted scaler + model into one ONNX graph and write it,
-    plus a model_meta.json sidecar the serving side reads the feature
-    order and decision threshold from (never hardcoded twice — see
-    src/services/inference_backend.py).
+    plus a model_meta.json sidecar recording export provenance (a sha256
+    of the graph, library versions, when it was trained) and the
+    threshold/feature order at export time. The serving side does not
+    read this file - ModelState (src/api/dependencies.py) loads
+    feature_names.json and metrics.json instead. model_meta.json is read
+    by tests/test_onnx_parity.py, to check the graph's declared input
+    order against what training actually produced.
 
     Args:
         scaler: Fitted ColumnTransformer (from create_features_pipeline)

@@ -27,6 +27,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import joblib
 import matplotlib
@@ -63,7 +64,7 @@ def main() -> None:
     scaler = joblib.load(artifacts_dir / "scaler.pkl")
     model = joblib.load(artifacts_dir / "model_data.pkl")
 
-    X_train, X_val, X_test, y_train, y_val, y_test = load_and_split_data(args.data)
+    _X_train, X_val, X_test, _y_train, y_val, y_test = load_and_split_data(args.data)
 
     X_val_s = scaler.transform(X_val)
     X_test_s = scaler.transform(X_test)
@@ -80,7 +81,7 @@ def main() -> None:
     fn_costs_val = X_val["Amount"].to_numpy()
     fn_costs = X_test["Amount"].to_numpy()
 
-    results = {"f1_optimal_threshold": f1_threshold, "scenarios": {}}
+    results: dict[str, Any] = {"f1_optimal_threshold": f1_threshold, "scenarios": {}}
 
     plt.figure(figsize=(9, 6))
     visible_costs = []

@@ -2660,4 +2660,4 @@ scikit-learn = ["scikit-learn"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.13"
-content-hash = "3a358d6d9a70272c65905d1cda6eca59e6fc4b8e8728f70f9583b4f3e8c12639"
+content-hash = "8176bfab6527f358601145f8cdb4503ceaeb17fbeb7ef5d422b4fb4c427c2ce7"

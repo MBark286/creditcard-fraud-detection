@@ -113,7 +113,7 @@ def test_pickle_backend_matches_recorded_reference_probabilities(fixture_data, p
 
 
 def test_onnx_matches_pickle_within_tolerance(fixture_data, pickle_backend, onnx_backend):
-    X, _, _, feature_names = fixture_data
+    X, _, _, _feature_names = fixture_data
 
     pickle_proba = pickle_backend.predict_proba(X)
     onnx_proba = onnx_backend.predict_proba(X)

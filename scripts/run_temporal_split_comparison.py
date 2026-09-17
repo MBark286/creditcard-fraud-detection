@@ -100,7 +100,7 @@ def run_variant(name: str, X_train, X_val, X_test, y_train, y_val, y_test) -> di
     y_proba = model.predict_proba(X_test_s)[:, 1]
     y_pred = (y_proba >= threshold).astype(int)
 
-    tn, fp, fn, tp = confusion_matrix(y_test_arr, y_pred).ravel()
+    _tn, fp, fn, tp = confusion_matrix(y_test_arr, y_pred).ravel()
     precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
     recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
     f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0

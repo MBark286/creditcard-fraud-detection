@@ -9,6 +9,13 @@ package-mode = false
 [tool.poetry.dependencies]
 python = ">=3.11,<3.13"
 fastapi = "^0.128.0"
+# Imported directly (src/api/schemas.py, src/core/config.py, and via
+# starlette.concurrency below) rather than relied on only transitively
+# through fastapi/pydantic-settings, so a future fastapi release that
+# changes its own pin can't silently break an import this code makes on
+# its own.
+pydantic = "^2.12.0"
+starlette = "^0.52.1"
 uvicorn = {extras = ["standard"], version = "^0.40.0"}
 pandas = "^2.3.3"
 numpy = "^2.4.1"
@@ -46,12 +53,21 @@ line-length = 100
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM"]
+# RUF and ARG added deliberately: F841 (unused-variable) does not catch
+# an unused tuple-unpacking target, which is how most of this codebase
+# binds values (X_train, X_val, X_test, ... = load_and_split_data(...)) -
+# RUF059 does.
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "ARG"]
 
 [tool.ruff.lint.flake8-bugbear]
 # Depends()/File() as argument defaults is FastAPI's documented pattern,
 # not the mutable-default footgun this rule normally flags.
 extend-immutable-calls = ["fastapi.Depends", "fastapi.File"]
+
+[tool.ruff.lint.per-file-ignores]
+# FastAPI's lifespan context manager must accept the app instance by
+# signature even though this one never uses it.
+"src/api/app.py" = ["ARG001"]
 
 [tool.mypy]
 python_version = "3.11"
