@@ -133,8 +133,24 @@ def main() -> None:
         ("Logistic regression", baseline_proba),
     ]
     for name, proba in variants:
-        mean_pred, observed, _ = reliability_diagram_data(y_test_arr, proba, n_bins=10)
-        plt.plot(mean_pred, observed, marker="o", label=name)
+        mean_pred, observed, bin_counts = reliability_diagram_data(y_test_arr, proba, n_bins=10)
+        # No connecting line: with few non-empty bins (logistic regression's
+        # predicted probabilities barely spread above the bin floor on this
+        # data), a line trailing off near the origin reads as a rendering
+        # glitch rather than the real finding it is. Marker size scaled by
+        # bin_counts, plus an explicit n= label, shows directly how much
+        # data actually supports each point instead.
+        sizes = 30 + 400 * (bin_counts / bin_counts.max())
+        scatter = plt.scatter(
+            mean_pred, observed, s=sizes, alpha=0.85, edgecolor="white", linewidth=0.5,
+            label=name, zorder=5,
+        )
+        color = scatter.get_facecolor()[0]
+        for x, y, n in zip(mean_pred, observed, bin_counts, strict=True):
+            plt.annotate(
+                f"n={n}", (x, y), textcoords="offset points", xytext=(6, 4),
+                fontsize=6, color=color,
+            )
     plt.xlabel("Mean predicted probability (per log-spaced bin)")
     plt.ylabel("Observed fraud rate")
     plt.title("Reliability Diagram: Imbalance-Handling Strategy vs Calibration")
