@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
 """
 One-off analysis: pick the decision threshold that minimizes actual
-dollar cost — using this test split's own Amount values as the cost of
-each missed fraud — instead of maximizing F1, which implicitly treats a
-false positive and a missed fraud as equally costly. No real fraud team
+dollar cost - using each row's own Amount value as the cost of a missed
+fraud - instead of maximizing F1, which implicitly treats a false
+positive and a missed fraud as equally costly. No real fraud team
 believes that.
 
+The cost-optimal threshold is swept and selected on the VALIDATION
+split, the same rule find_optimal_threshold() follows for the F1
+threshold - selecting it on the test split (as an earlier version of
+this script did) is the same leakage this project's README documents
+having removed from the F1 threshold: it biases the reported savings by
+tuning a hyperparameter (the threshold) against the exact data used to
+report its performance. Both thresholds' costs are then evaluated once,
+exactly, on the untouched test split.
+
 The false-positive cost has no real figure in this dataset (there's no
-"customer support call cost" column) — it's necessarily an assumption.
+"customer support call cost" column) - it's necessarily an assumption.
 Run at a few illustrative values rather than presenting one guess as
 ground truth, and see how much the "right" threshold actually moves.
 
@@ -24,6 +33,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -61,11 +71,13 @@ def main() -> None:
     y_test_arr = y_test.to_numpy()
 
     f1_threshold = find_optimal_threshold(model, X_val_s, y_val_arr)
+    y_proba_val = model.predict_proba(X_val_s)[:, 1]
     y_proba = model.predict_proba(X_test_s)[:, 1]
 
     # Per-row false-negative cost: the actual dollar amount of that
-    # transaction — a fraud that slips through costs exactly what it
+    # transaction - a fraud that slips through costs exactly what it
     # stole, not some average.
+    fn_costs_val = X_val["Amount"].to_numpy()
     fn_costs = X_test["Amount"].to_numpy()
 
     results = {"f1_optimal_threshold": f1_threshold, "scenarios": {}}
@@ -73,22 +85,29 @@ def main() -> None:
     plt.figure(figsize=(9, 6))
     visible_costs = []
     for label, fp_cost in FALSE_POSITIVE_COST_SCENARIOS.items():
-        cost_threshold, thresholds, costs = find_cost_optimal_threshold(
-            y_test_arr, y_proba, fn_costs, fp_cost
+        # Selected on validation, never on test - see the module docstring.
+        cost_threshold, _, _ = find_cost_optimal_threshold(
+            y_val_arr, y_proba_val, fn_costs_val, fp_cost
         )
-        # Evaluated exactly at f1_threshold, not the nearest of the sweep's
-        # 200 grid points — that grid is coarse enough to snap the real
-        # F1-optimal threshold to a neighboring point with a different
-        # false-positive count than production actually has.
+        # The plotted curve and both reported costs are test-split cost,
+        # evaluated exactly at each threshold of interest rather than
+        # snapped to the nearest of a sweep grid's points.
+        thresholds = np.linspace(0.0, 1.0, 200)
+        costs = np.array(
+            [cost_at_threshold(y_test_arr, y_proba, fn_costs, fp_cost, t) for t in thresholds]
+        )
+        cost_at_cost_optimal = cost_at_threshold(
+            y_test_arr, y_proba, fn_costs, fp_cost, cost_threshold
+        )
         cost_at_f1 = cost_at_threshold(y_test_arr, y_proba, fn_costs, fp_cost, f1_threshold)
         results["scenarios"][label] = {
             "fp_cost": fp_cost,
             "cost_optimal_threshold": cost_threshold,
-            "total_cost_at_cost_optimal": float(costs.min()),
+            "total_cost_at_cost_optimal": cost_at_cost_optimal,
             "total_cost_at_f1_threshold": cost_at_f1,
         }
         plt.plot(thresholds, costs, label=f"FP cost = {label}")
-        plt.scatter([cost_threshold], [costs.min()], zorder=5)
+        plt.scatter([cost_threshold], [cost_at_cost_optimal], zorder=5)
         visible_costs.append(costs[thresholds >= 0.05])
 
     plt.axvline(
@@ -128,13 +147,14 @@ def main() -> None:
     thresholds_agree = len(optimal_thresholds) == 1
     if thresholds_agree:
         print(
-            "\nNote: the cost-optimal threshold is identical across all three FP-cost "
-            "scenarios. The model's predicted probabilities are strongly bimodal on this "
-            "test split (most rows sit near 0.0 or 1.0, few in between), so the region "
-            "around the optimum is a flat plateau: no transaction's probability falls "
-            "between the threshold values that would separate these scenarios. This "
-            "conclusion is specific to $5-$100 FP costs — a much larger FP cost would "
-            "eventually cross that gap and push the threshold higher."
+            "\nNote: the cost-optimal threshold (selected on validation) is identical "
+            "across all three FP-cost scenarios. The model's predicted probabilities are "
+            "strongly bimodal on the validation split (most rows sit near 0.0 or 1.0, few "
+            "in between), so the region around the optimum is a flat plateau: no "
+            "transaction's probability falls between the threshold values that would "
+            "separate these scenarios. This conclusion is specific to $5-$100 FP costs - "
+            "a much larger FP cost would eventually cross that gap and push the threshold "
+            "higher."
         )
 
     print(f"\nCost curve saved to {cost_curve_path}")

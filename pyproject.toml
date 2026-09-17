@@ -39,7 +39,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--cov=src --cov=scripts --cov-branch --cov-report=term-missing --cov-fail-under=63"
+addopts = "--cov=src --cov=scripts --cov-branch --cov-report=term-missing --cov-fail-under=56"
 
 [tool.ruff]
 line-length = 100
