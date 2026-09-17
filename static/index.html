@@ -154,6 +154,20 @@
             box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.1);
         }
 
+        .feature-cell {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .feature-cell-label {
+            font-size: 10px;
+            font-weight: 600;
+            color: #6b7280;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+        }
+
         .button {
             padding: 12px 24px;
             border: none;
@@ -247,25 +261,49 @@
             margin-bottom: 12px;
         }
 
+        /* Colors the decision word (ALLOW/BLOCK) by the actual action
+           taken, independent of the panel's risk_level-colored background
+           below - a MEDIUM-risk allow is still an allow, and coloring the
+           one headline word by risk_level made it read as a contradiction
+           of the panel's own text (e.g. an orange "LEGITIMATE"). */
+        .decision-allow {
+            color: var(--success);
+        }
+
+        .decision-block {
+            color: var(--danger);
+        }
+
         .result-details {
             font-size: 14px;
             line-height: 1.6;
         }
 
         .score-bar {
+            position: relative;
             width: 100%;
-            height: 8px;
-            background: rgba(0, 0, 0, 0.1);
-            border-radius: 4px;
-            margin: 12px 0;
-            overflow: hidden;
+            height: 10px;
+            margin: 20px 0 12px;
         }
 
-        .score-fill {
+        .score-track {
+            width: 100%;
             height: 100%;
-            background: linear-gradient(90deg, var(--success) 0%, var(--warning) 50%, var(--danger) 100%);
             border-radius: 4px;
-            transition: width 0.5s ease-out;
+        }
+
+        /* Marks the transaction's actual probability on the track above -
+           positioned in JS (displaySingleResult) since it depends on the
+           per-prediction probability, not something CSS alone can express. */
+        .score-marker {
+            position: absolute;
+            top: -3px;
+            width: 3px;
+            height: 16px;
+            background: var(--text);
+            border-radius: 2px;
+            transform: translateX(-1.5px);
+            box-shadow: 0 0 0 1px white;
         }
 
         .stats-grid {
@@ -381,12 +419,35 @@
             padding: 15px;
             border-radius: 8px;
             margin-top: 15px;
-            font-family: monospace;
-            font-size: 12px;
-            max-height: 200px;
+            max-height: 260px;
             overflow-y: auto;
-            white-space: pre-wrap;
-            word-break: break-all;
+        }
+
+        /* Same visual language as the Batch Processing results table
+           (.batch-results) instead of a raw text dump - both places in the
+           app showing tabular prediction data should look the same. */
+        .csv-preview-scroll {
+            overflow-x: auto;
+        }
+
+        .csv-preview-table {
+            border-collapse: collapse;
+            font-size: 11px;
+            white-space: nowrap;
+        }
+
+        .csv-preview-table th,
+        .csv-preview-table td {
+            padding: 6px 10px;
+            text-align: right;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .csv-preview-table th {
+            background: rgba(0, 0, 0, 0.05);
+            font-weight: 600;
+            position: sticky;
+            top: 0;
         }
 
         @media (max-width: 600px) {
@@ -451,8 +512,8 @@
                 <div class="button-group">
                     <button class="button button-primary" onclick="analyzeSingle()">Analyze</button>
                     <button class="button button-secondary" onclick="generateRandomSample()">Random Sample</button>
-                    <button class="button button-secondary" onclick="generateFraudSample()">Fraud Pattern</button>
-                    <button class="button button-secondary" onclick="generateNormalSample()">Normal Pattern</button>
+                    <button class="button button-secondary" onclick="generateFraudSample(event)">Fraud Pattern</button>
+                    <button class="button button-secondary" onclick="generateNormalSample(event)">Normal Pattern</button>
                 </div>
 
                 <div id="singleResult" class="result"></div>
@@ -551,6 +612,12 @@
     </div>
 
     <script>
+        // Cached from /health by loadModelInfo() below; used by
+        // displaySingleResult() to draw the score bar's risk bands. The
+        // prediction response itself only carries `threshold`, not this
+        // ratio, so it's kept here rather than re-fetched per prediction.
+        let mediumRiskRatio = 0.5;
+
         // ===== INITIALIZATION =====
         function initializeApp() {
             generateFeatureInputs();
@@ -572,11 +639,14 @@
                 setText('infoPrecision', pct(health.precision));
                 setText('infoRecall', pct(health.recall));
                 setText('infoRocAuc', health.roc_auc != null ? health.roc_auc.toFixed(3) : 'n/a');
+                if (health.medium_risk_ratio != null) {
+                    mediumRiskRatio = health.medium_risk_ratio;
+                }
                 if (health.threshold != null) {
                     const threshold = health.threshold;
                     // Read from the API rather than hardcoded, so this stays correct if
                     // MEDIUM_RISK_RATIO is overridden by environment variable.
-                    const ratio = health.medium_risk_ratio != null ? health.medium_risk_ratio : 0.5;
+                    const ratio = mediumRiskRatio;
                     const mediumFloor = threshold * ratio;
                     setText('infoThreshold', threshold.toFixed(4));
                     setText('infoThresholdLow', mediumFloor.toFixed(4));
@@ -592,13 +662,27 @@
         function generateFeatureInputs() {
             const grid = document.getElementById('featuresGrid');
             for (let i = 1; i <= 28; i++) {
+                // A placeholder alone doesn't work here: it only shows on an
+                // empty field, and every box below starts with value '0' -
+                // so the label needs to be a persistent element, not a
+                // placeholder that a non-empty value hides.
+                const cell = document.createElement('div');
+                cell.className = 'feature-cell';
+
+                const label = document.createElement('label');
+                label.className = 'feature-cell-label';
+                label.htmlFor = `v${i}`;
+                label.textContent = `V${i}`;
+
                 const input = document.createElement('input');
                 input.type = 'number';
                 input.id = `v${i}`;
-                input.placeholder = `V${i}`;
                 input.className = 'feature-input';
                 input.value = '0';
-                grid.appendChild(input);
+
+                cell.appendChild(label);
+                cell.appendChild(input);
+                grid.appendChild(cell);
             }
         }
 
@@ -700,16 +784,30 @@
             const riskColor = risk_level === 'HIGH' ? 'danger' : risk_level === 'MEDIUM' ? 'warning' : 'success';
             const resultText = pred === 1 ? 'FRAUD' : 'LEGITIMATE';
             const decision = pred === 1 ? 'BLOCK' : 'ALLOW';
+            const decisionClass = pred === 1 ? 'decision-block' : 'decision-allow';
+
+            // Hard color stops at the real decision boundaries, not a fixed
+            // 0-100% gradient - with production's threshold this high
+            // (0.9979), a raw gradient painted a 99% score almost entirely
+            // red even when it was still on the legitimate side of the line.
+            const mediumFloorPct = Math.min(100, Math.max(0, threshold * mediumRiskRatio * 100));
+            const thresholdPct = Math.min(100, Math.max(0, threshold * 100));
+            const probabilityPct = Math.min(100, Math.max(0, probability * 100));
+            const trackGradient = `linear-gradient(90deg, ` +
+                `var(--success) 0%, var(--success) ${mediumFloorPct}%, ` +
+                `var(--warning) ${mediumFloorPct}%, var(--warning) ${thresholdPct}%, ` +
+                `var(--danger) ${thresholdPct}%, var(--danger) 100%)`;
 
             resultDiv.innerHTML = `
-                <div class="result-header">
+                <div class="result-header ${decisionClass}">
                     ${resultText}
                 </div>
                 <div class="result-details">
                     <strong>Fraud Probability:</strong> ${(probability * 100).toFixed(2)}%
                 </div>
                 <div class="score-bar">
-                    <div class="score-fill" style="width: ${probability * 100}%"></div>
+                    <div class="score-track" style="background: ${trackGradient}"></div>
+                    <div class="score-marker" style="left: ${probabilityPct}%"></div>
                 </div>
                 <div class="stats-grid">
                     <div class="stat-card">
@@ -737,27 +835,60 @@
             document.getElementById('amountInput').value = (Math.random() * 500).toFixed(2);
         }
 
-        function generateFraudSample() {
-            document.getElementById('v14').value = (-10 + (Math.random() - 0.5) * 4).toFixed(4);
-            document.getElementById('v12').value = (-8 + (Math.random() - 0.5) * 3).toFixed(4);
-            document.getElementById('v4').value = (6 + (Math.random() - 0.5) * 3).toFixed(4);
-            document.getElementById('v10').value = (-5 + (Math.random() - 0.5) * 3).toFixed(4);
-            
-            for (let i = 1; i <= 28; i++) {
-                if (![4, 10, 12, 14].includes(i)) {
-                    document.getElementById(`v${i}`).value = (Math.random() * 2 - 1).toFixed(4);
+        // Both buttons below pull from /api/generate/csv - the same
+        // SmartSyntheticGenerator (src/services/synthetic.py) already
+        // trusted for the Batch/Generate CSV tabs, sampled from real
+        // per-class statistics - instead of a separate, hand-tuned
+        // client-side guess. GenerateRequest requires n_samples >= 10, so
+        // 10 rows are generated and one is picked at random (see below);
+        // SmartSyntheticGenerator computes n_fraud = int(n_samples *
+        // fraud_rate), so fraud_rate=1.0 makes all 10 rows fraud and
+        // fraud_rate=0.001 (the schema's floor) makes int(10 * 0.001) == 0
+        // fraud rows, i.e. all 10 normal - either way every row is
+        // guaranteed the requested class, not a coin flip.
+        async function fillFeaturesFromGeneratedRow(fraudRate, button) {
+            if (button) button.disabled = true;
+            try {
+                const response = await fetch('/api/generate/csv', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({n_samples: 10, fraud_rate: fraudRate})
+                });
+
+                if (!response.ok) {
+                    throw new Error(await extractErrorMessage(response));
                 }
+
+                const data = await response.json();
+                const lines = data.csv_content.trim().split('\n');
+                const header = lines[0].split(',');
+                const dataLines = lines.slice(1);
+                // SmartSyntheticGenerator seeds its RNG the same way on
+                // every request, so row 0 would be identical on every
+                // click - picking a random row out of the 10 generated
+                // (all guaranteed the requested class, see the comment
+                // above) keeps repeated clicks actually varied.
+                const values = dataLines[Math.floor(Math.random() * dataLines.length)].split(',');
+                const row = {};
+                header.forEach((col, i) => { row[col] = values[i]; });
+
+                for (let i = 1; i <= 28; i++) {
+                    document.getElementById(`v${i}`).value = parseFloat(row[`V${i}`]).toFixed(4);
+                }
+                document.getElementById('amountInput').value = parseFloat(row.Amount).toFixed(2);
+            } catch (error) {
+                showError(error.message);
+            } finally {
+                if (button) button.disabled = false;
             }
-            
-            document.getElementById('amountInput').value = (100 + Math.random() * 1900).toFixed(2);
         }
 
-        function generateNormalSample() {
-            for (let i = 1; i <= 28; i++) {
-                document.getElementById(`v${i}`).value = (Math.random() * 2 - 1).toFixed(4);
-            }
-            
-            document.getElementById('amountInput').value = (Math.random() * 100).toFixed(2);
+        function generateFraudSample(event) {
+            fillFeaturesFromGeneratedRow(1.0, event ? event.currentTarget : null);
+        }
+
+        function generateNormalSample(event) {
+            fillFeaturesFromGeneratedRow(0.001, event ? event.currentTarget : null);
         }
 
         // ===== BATCH PROCESSING - COMPLETE WITH PAGINATION =====
@@ -1026,7 +1157,24 @@
 
         function showCSVPreview(preview) {
             const previewDiv = document.getElementById('csvPreview');
-            previewDiv.textContent = preview;
+            const lines = preview.trim().split('\n');
+            const header = lines[0].split(',');
+            const rows = lines.slice(1);
+
+            const headerHtml = header.map(col => `<th>${col}</th>`).join('');
+            const rowsHtml = rows.map(line => {
+                const cells = line.split(',').map(cell => `<td>${cell}</td>`).join('');
+                return `<tr>${cells}</tr>`;
+            }).join('');
+
+            previewDiv.innerHTML = `
+                <div class="csv-preview-scroll">
+                    <table class="csv-preview-table">
+                        <thead><tr>${headerHtml}</tr></thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table>
+                </div>
+            `;
             previewDiv.style.display = 'block';
         }
 
