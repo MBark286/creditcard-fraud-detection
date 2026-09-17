@@ -51,7 +51,7 @@ for the interactive API docs.
 |---|---|---|
 | `/health` | GET | Model status + current metrics |
 | `/api/predict/single` | POST | Predict fraud for one transaction (29 space/comma-separated features: V1-V28, Amount) |
-| `/api/predict/batch` | POST | Predict fraud for a CSV file (multipart upload, columns: V1-V28, Amount) |
+| `/api/predict/batch` | POST | Predict fraud for a CSV file (multipart upload, columns: V1-V28, Amount; capped at 20,000 rows / 15MB) |
 | `/api/generate/csv` | POST | Generate a synthetic transaction dataset |
 
 ## Retraining the model
@@ -439,10 +439,15 @@ Two honest observations, not one reassuring one:
   about longer-term drift either way.
 - **Synthetic demo data isn't an accuracy measure.** The "Generate CSV" and
   batch-upload demo flows use `SmartSyntheticGenerator`, which samples each
-  feature independently — it has no covariance structure between V1-V28
-  like real transactions do. It's useful for exercising the API end to
-  end; predictions on it say nothing about real-world model accuracy
-  (only `artifacts/metrics.json`, from the real Kaggle test split, does).
+  of V1-V28 independently from its own real per-class mean/std - it has no
+  covariance structure between them like real transactions do. That
+  independence has a measured cost: on 20,000 freshly generated rows at a
+  10% fraud rate, the production model flags 31.8% of the generated fraud
+  rows, well below its 75.5% recall on the real test split, since a real
+  fraud row has several columns extreme at once and independent sampling
+  loses that joint signal. It's useful for exercising the API end to end;
+  predictions on it say nothing about real-world model accuracy (only
+  `artifacts/metrics.json`, from the real Kaggle test split, does).
 - **Portfolio scale.** No monitoring, no drift detection, no A/B-tested
   threshold, no human-review queue for borderline cases — the pieces a
   production fraud system would need beyond the model itself.

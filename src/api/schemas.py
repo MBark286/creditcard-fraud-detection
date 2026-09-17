@@ -51,6 +51,7 @@ class HealthResponse(BaseModel):
     scaler_loaded: bool
     inference_backend: str | None = None
     threshold: float | None
+    medium_risk_ratio: float | None = None
     precision: float | None = None
     recall: float | None = None
     roc_auc: float | None = None

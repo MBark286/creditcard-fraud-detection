@@ -187,10 +187,12 @@ def test_evaluate_model_writes_expected_metrics_schema(tmp_path, synthetic_csv):
     assert 0.0 <= metrics["pr_auc"] <= 1.0
     assert set(metrics["confusion_matrix"]) == {"tp", "tn", "fp", "fn"}
     assert set(metrics["confidence_intervals"]) == {
-        "precision_ci95", "recall_ci95", "f1_ci95", "pr_auc_ci95",
+        "precision_ci95", "recall_ci95", "f1_ci95", "pr_auc_ci95", "n_bootstrap_effective",
     }
-    for lo, hi in metrics["confidence_intervals"].values():
+    for metric in ("precision_ci95", "recall_ci95", "f1_ci95", "pr_auc_ci95"):
+        lo, hi = metrics["confidence_intervals"][metric]
         assert 0.0 <= lo <= hi <= 1.0
+    assert metrics["confidence_intervals"]["n_bootstrap_effective"] > 0
     assert (tmp_path / "pr.png").exists()
     # Sanity: the synthetic fraud pattern is strongly separable, so a model
     # trained on it should do meaningfully better than random guessing.
@@ -254,6 +256,20 @@ def test_bootstrap_confidence_intervals_bracket_the_point_estimate_and_widen_wit
         y_test, y_proba, moved_threshold, n_bootstrap=500, random_state=1
     )
     assert result_moved["precision_ci95"] != result["precision_ci95"]
+
+
+def test_bootstrap_confidence_intervals_raises_a_clear_error_on_no_positives():
+    """
+    y_test with no positives means every resample is degenerate (skipped),
+    so nothing is ever appended to bootstrap - np.percentile on an empty
+    list used to raise a bare IndexError here with no indication of what
+    was actually wrong.
+    """
+    y_test = np.zeros(200, dtype=int)
+    y_proba = np.linspace(0, 1, 200)
+
+    with pytest.raises(ValueError, match="no resample contained both classes"):
+        bootstrap_confidence_intervals(y_test, y_proba, threshold=0.5, n_bootstrap=50)
 
 
 @pytest.mark.parametrize(

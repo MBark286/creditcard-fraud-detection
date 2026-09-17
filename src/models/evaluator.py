@@ -86,7 +86,20 @@ def bootstrap_confidence_intervals(
 
     Returns:
         Dict mapping each metric name to a [2.5th percentile, 97.5th
-        percentile] pair.
+        percentile] pair, plus "n_bootstrap_effective": how many of the
+        n_bootstrap resamples were actually usable (a resample with no
+        positives, or all positives, is skipped - see below). A CI built
+        from a small fraction of the requested resamples is real
+        information about how thin the underlying data is; it stays
+        visible in the returned dict instead of being silently absorbed
+        into a normal-looking interval.
+
+    Raises:
+        ValueError: if every resample was degenerate, which numpy's
+            percentile would otherwise fail on with an opaque IndexError
+            on an empty array - this means y_test has too few positives
+            (or is all positives) for n_bootstrap resamples of this size
+            to ever land a mix of both classes.
     """
     y_test = np.asarray(y_test)
     y_proba = np.asarray(y_proba)
@@ -114,6 +127,12 @@ def bootstrap_confidence_intervals(
         f1s.append(f1)
         pr_aucs.append(average_precision_score(yt, yp))
 
+    if not precisions:
+        raise ValueError(
+            f"cannot bootstrap confidence intervals: no resample contained both classes "
+            f"(y_test has {int(y_test.sum())} positives out of {n} rows)"
+        )
+
     def percentile_range(values):
         return [float(np.percentile(values, 2.5)), float(np.percentile(values, 97.5))]
 
@@ -122,6 +141,7 @@ def bootstrap_confidence_intervals(
         "recall_ci95": percentile_range(recalls),
         "f1_ci95": percentile_range(f1s),
         "pr_auc_ci95": percentile_range(pr_aucs),
+        "n_bootstrap_effective": len(precisions),
     }
 
 

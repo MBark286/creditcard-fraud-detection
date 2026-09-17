@@ -136,6 +136,26 @@ def test_predict_batch_rejects_non_csv_upload(client):
     assert "Please upload a .csv file" in response.json()["detail"]
 
 
+def test_predict_batch_rejects_oversized_upload(client):
+    from src.api.endpoints import MAX_BATCH_BYTES
+
+    oversized = b"1,2\n" * (MAX_BATCH_BYTES // 4 + 1)
+    files = {"file": ("huge.csv", io.BytesIO(oversized), "text/csv")}
+    response = client.post("/api/predict/batch", files=files)
+    assert response.status_code == 413
+    assert "MB limit" in response.json()["detail"]
+
+
+def test_predict_batch_rejects_too_many_rows(client):
+    from src.api.endpoints import MAX_BATCH_ROWS
+
+    csv_bytes = ("V1,V2\n" + "1,2\n" * (MAX_BATCH_ROWS + 1)).encode()
+    files = {"file": ("many_rows.csv", io.BytesIO(csv_bytes), "text/csv")}
+    response = client.post("/api/predict/batch", files=files)
+    assert response.status_code == 400
+    assert "row batch limit" in response.json()["detail"]
+
+
 def test_predict_batch_rejects_csv_with_missing_columns(client):
     files = {"file": ("data.csv", io.BytesIO(b"a,b,c\n1,2,3\n"), "text/csv")}
     response = client.post("/api/predict/batch", files=files)
