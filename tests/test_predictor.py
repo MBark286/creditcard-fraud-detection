@@ -40,6 +40,7 @@ def test_parse_features_rejects_non_finite_tokens(bad_token):
         # aggressively SMOTE-balanced training set), risk bands must stay
         # relative to it rather than break against an absolute cutoff.
         (0.5, 0.95, "MEDIUM"),
+        (0.3, 0.95, "LOW"),
         (0.97, 0.95, "HIGH"),
     ],
 )

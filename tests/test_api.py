@@ -38,6 +38,13 @@ def test_health_reports_model_loaded(client):
     assert body["scaler_loaded"] is True
     assert body["inference_backend"] == "onnx"
 
+    import json
+
+    from src.core import settings
+    with open(settings.ARTIFACTS_DIR / "metrics.json") as f:
+        expected_threshold = json.load(f)["threshold"]
+    assert body["threshold"] == pytest.approx(expected_threshold)
+
 
 def test_predict_single_valid_input(client):
     features = " ".join(["0.1"] * 29)
@@ -47,6 +54,36 @@ def test_predict_single_valid_input(client):
     assert body["prediction"] in (0, 1)
     assert 0.0 <= body["probability"] <= 1.0
     assert body["risk_level"] in ("LOW", "MEDIUM", "HIGH")
+
+
+def test_predict_single_uses_the_correct_feature_order(client):
+    """
+    A distinct value per position, unlike the identical-0.1 vector above,
+    so a silent reorder of ModelState.feature_names between training and
+    serving changes the result instead of being invisible. Reference
+    probability computed directly against the committed artifacts
+    (artifacts/model.onnx + artifacts/feature_names.json in their real,
+    correct order) at 2026-09-17.
+    """
+    values = [round(i * 0.37 - 5.0, 4) for i in range(29)]
+    features_str = " ".join(str(v) for v in values)
+
+    response = client.post("/api/predict/single", json={"features": features_str})
+    assert response.status_code == 200
+    body = response.json()
+
+    assert body["probability"] == pytest.approx(2.5033950806e-06, abs=1e-9)
+
+
+def test_model_state_feature_names_match_artifact_order(client):
+    import json
+
+    from src.api.dependencies import model_state
+    from src.core import settings
+
+    with open(settings.ARTIFACTS_DIR / "feature_names.json") as f:
+        expected = json.load(f)
+    assert model_state.feature_names == expected
 
 
 def test_predict_single_wrong_feature_count_returns_400(client):
@@ -96,6 +133,7 @@ def test_predict_batch_rejects_non_csv_upload(client):
     files = {"file": ("data.txt", io.BytesIO(b"not a csv"), "text/plain")}
     response = client.post("/api/predict/batch", files=files)
     assert response.status_code == 400
+    assert "Please upload a .csv file" in response.json()["detail"]
 
 
 def test_predict_batch_rejects_csv_with_missing_columns(client):
