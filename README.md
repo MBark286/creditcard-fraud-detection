@@ -2,12 +2,25 @@
 
 [![CI](https://github.com/MBark286/creditcard-fraud-detection/actions/workflows/ci.yml/badge.svg)](https://github.com/MBark286/creditcard-fraud-detection/actions/workflows/ci.yml)
 
-🔗 **[Live demo](https://creditcard-fraud-detection-ptpa.onrender.com/)** — hosted on Render's free tier; the first request after a period of inactivity can take 20-40s to wake up.
+🔗 **[Live demo](https://creditcard-fraud-detection-ptpa.onrender.com/)** - hosted on Render's free tier; the first request after a period of inactivity can take 20-40s to wake up.
 
 Credit card fraud detection: an XGBoost classifier trained on the [Kaggle
 Credit Card Fraud dataset](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud),
 served through a FastAPI REST API with a single-page web UI for single,
 batch (CSV upload), and synthetic-data workflows.
+
+## What this is, and what it isn't
+
+The model is trained on the ULB credit-card fraud dataset from Kaggle: 284,807 transactions from two days of 2013, 492 of them fraudulent (0.17%), with features V1-V28 given as anonymized principal components.
+
+That dataset choice is deliberate and limiting.
+The features carry no business meaning, so there is no domain feature engineering to show (merchant category, device fingerprint, velocity checks, and the like).
+The data is static, so there is no drift and no retraining loop.
+Any headline score on it is close to meaningless - this problem has been solved thousands of times over.
+
+What this repository is about is the engineering around the model: a pipeline that reproduces from scratch, leakage found and removed with the before/after numbers kept in the open, ruff, mypy, the full test suite, and a container build gating every pull request, and a live demo you can click.
+
+What it is not: a fraud detection result, or a production-scale system.
 
 ![Precision-recall curve](artifacts/pr_curve.png)
 
@@ -19,14 +32,17 @@ src/
 ├── core/       Settings (pydantic-settings) and logging (loguru)
 ├── models/     Training pipeline: split, scaling, training, evaluation
 └── services/   Inference logic and synthetic data generation
-scripts/        CLI entry point for training
+scripts/        Training pipeline CLI, plus one-off analyses whose
+                conclusions are written into this README
 static/         Frontend (single HTML file, no build step)
 artifacts/      Trained model, scaler, feature names, metrics (tracked in git)
+Dockerfile      Serving image (see "Deployment" below)
+render.yaml     Render deploy config, points at the Dockerfile above
 ```
 
 The model artifacts committed in `artifacts/` let the API run out of the box
 without retraining. The raw dataset (`creditcard.csv`, ~150MB, third-party)
-is **not** included — see below to fetch it.
+is **not** included - see below to fetch it.
 
 ## Setup
 
@@ -54,6 +70,20 @@ for the interactive API docs.
 | `/api/predict/batch` | POST | Predict fraud for a CSV file (multipart upload, columns: V1-V28, Amount; capped at 20,000 rows / 15MB) |
 | `/api/generate/csv` | POST | Generate a synthetic transaction dataset |
 
+## Deployment
+
+```bash
+docker build -t creditcard-fraud-detection .
+docker run -p 8000:8000 creditcard-fraud-detection
+```
+
+The container reads the `PORT` environment variable and defaults to 8000
+(`Dockerfile`'s `CMD`), runs as a non-root user, and only ever needs the
+committed `artifacts/` files - not the raw dataset. This is the same image
+`render.yaml` builds for the live demo linked at the top of this file
+(`runtime: docker`, `dockerfilePath: ./Dockerfile`), and the one CI builds
+on every push/PR (see "Tests, linting, type checking" below).
+
 ## Retraining the model
 
 1. Download `creditcard.csv` from Kaggle and place it at `artifacts/creditcard.csv`.
@@ -77,7 +107,7 @@ The pipeline:
 
 Add `--tune` to search for `max_depth`/`learning_rate` via
 `RandomizedSearchCV` (PR-AUC, 3-fold CV, SMOTE inside each fold) instead of
-using the hand-picked defaults — see `src/models/tuning.py` and
+using the hand-picked defaults - see `src/models/tuning.py` and
 "Hyperparameter search" below. The current defaults were themselves found
 this way.
 
@@ -107,7 +137,7 @@ poetry run python scripts/run_temporal_split_comparison.py --data artifacts/cred
 
 PR-AUC is listed first deliberately: with ~0.17% fraud, ROC-AUC can look
 excellent even for a mediocre model, since the overwhelming number of true
-negatives dominates its false-positive-rate axis — the same reason
+negatives dominates its false-positive-rate axis - the same reason
 training itself optimizes `eval_metric="aucpr"` (see
 `src/models/training_config.py`). The precision-recall curve above, not a
 ROC curve, is this README's opening image for the same reason.
@@ -127,8 +157,8 @@ precision/recall/F1 at that same threshold, on that same test set. That's
 leakage: the threshold is a hyperparameter, and tuning it against the exact
 data used to report performance optimistically biases the numbers. The fix
 (`find_optimal_threshold()` in `src/models/evaluator.py`) searches the
-threshold on the **validation** split instead — already used for early
-stopping — and evaluates it on the test split only once, with no further
+threshold on the **validation** split instead - already used for early
+stopping - and evaluates it on the test split only once, with no further
 search there.
 
 The honest before/after, on the same trained model:
@@ -140,7 +170,7 @@ The honest before/after, on the same trained model:
 | Recall | 80.6% | 78.6% |
 | F1 | 0.819 | 0.811 |
 
-Recall and F1 both come down slightly — the "before" numbers were mildly
+Recall and F1 both come down slightly - the "before" numbers were mildly
 optimistic. That's the point of fixing it: the "after" numbers are the ones
 that actually generalize to transactions the threshold-selection process
 never saw.
@@ -150,21 +180,21 @@ never saw.
 The first version of `--tune` searched `max_depth`/`learning_rate`/
 `n_estimators` together, but early stopping isn't applied during the CV
 search (XGBoost's sklearn API needs a per-fold `eval_set` for that, which
-cross-validation doesn't cleanly provide) — so every candidate trained its
+cross-validation doesn't cleanly provide) - so every candidate trained its
 full `n_estimators` regardless of overfitting, a different regime than the
 final model, which stops early. A `learning_rate` that looked good when
 run to completion under CV could behave very differently once early
 stopping cut it short in real training. Concretely, this search picked
 `learning_rate=0.1` and scored *worse* than the hand-picked defaults on
 the held-out test split (precision 72.6% vs. 83.7%, F1 ~0.755 vs. 0.811)
-— the search was optimizing for a training regime the final model never
+- the search was optimizing for a training regime the final model never
 actually used.
 
 The fix: `n_estimators` is no longer searched. It's fixed at the same
 ceiling the hand-picked defaults use (`N_ESTIMATORS_CEILING` in
 `training_config.py`), so early stopping decides the real count the same
 way for every candidate. Re-run with that fix, the search found
-`learning_rate=0.2, max_depth=6` — these are now the defaults in
+`learning_rate=0.2, max_depth=6` - these are now the defaults in
 `training_config.py`.
 
 Before adopting them as the default, the two configurations were compared
@@ -198,7 +228,7 @@ not the comparison that picked it.
 ## Model artifact & runtime parity
 
 The API serves predictions from `artifacts/model.onnx` by default (a
-`PickleBackend`/`OnnxBackend` pair behind one shared interface — see
+`PickleBackend`/`OnnxBackend` pair behind one shared interface - see
 `src/services/inference_backend.py`), not the pickled scaler/model
 directly. Three reasons, in order of how much they matter:
 
@@ -207,7 +237,7 @@ directly. Three reasons, in order of how much they matter:
    upgrade, and executes arbitrary code on load. ONNX is a declarative,
    versioned, inspectable format instead.
 2. **Portability toward on-device inference.** ONNX is the natural
-   intermediate step toward Core ML — the same model that serves the API
+   intermediate step toward Core ML - the same model that serves the API
    should be able to run inside an iOS app.
 3. **Parity discipline is what makes swapping a model safe.** If you can't
    demonstrate two inference paths produce the same output on the same
@@ -219,7 +249,7 @@ directly. Three reasons, in order of how much they matter:
 `.env.example`) can be set to `"pickle"` to force the fallback path; if the
 ONNX artifact is missing or fails to load,
 `ModelState` falls back to it automatically and logs a warning (see
-`src/api/dependencies.py`) — a version-sensitive export step shouldn't be
+`src/api/dependencies.py`) - a version-sensitive export step shouldn't be
 able to take the whole API down when a working fallback exists.
 
 ### Parity, checked in CI on every push
@@ -264,11 +294,11 @@ warm-up:
 | Cold start (ms) | 15.59 | 23.43 |
 | Resident memory (MB) | 183.4 | 183.4 |
 
-**ONNX is slower here, on every metric** — worth saying plainly rather
+**ONNX is slower here, on every metric** - worth saying plainly rather
 than picking whichever numbers flatter the choice already made. The
 likely cause: the graph takes one named tensor per feature (29 separate
 inputs) rather than a single `[N, 29]` tensor, because the scaler's
-`ColumnTransformer` selects `Amount` by column name — skl2onnx needs a
+`ColumnTransformer` selects `Amount` by column name - skl2onnx needs a
 matching named input per column to resolve that at conversion time. That
 fragmentation adds per-call overhead onnxruntime doesn't get to amortize
 on a model this small (a few hundred shallow trees). None of this changes
@@ -279,7 +309,7 @@ speed.
 
 The metrics above answer "how good is the model at threshold 0.998,
 measured with a stratified random split, trained with SMOTE?" Each of
-those three choices is a decision, not a given — this section checks
+those three choices is a decision, not a given - this section checks
 whether they were the right ones. All numbers below come from
 `scripts/run_ablation.py`, `scripts/find_cost_optimal_threshold.py`, and
 `scripts/run_temporal_split_comparison.py`, run against the real held-out
@@ -297,13 +327,13 @@ the same split with the same tree hyperparameters, for comparison:
 | Logistic regression (balanced, linear baseline) | 1.000 | 83.0% [75.0%, 90.4%] | 79.6% [71.4%, 87.2%] | 0.812 | 0.719 [0.622, 0.814] | 0.02240 |
 
 Honest reading: SMOTE and `scale_pos_weight` are **not distinguishable**
-on precision, recall, F1, or PR-AUC — their confidence intervals overlap
+on precision, recall, F1, or PR-AUC - their confidence intervals overlap
 heavily. What does separate them is calibration (next section) and
 usability: `scale_pos_weight` needs no resampling step and lands on a
 threshold (0.811) that's far easier to reason about and monitor than
 0.998. The linear baseline, in contrast, is clearly and distinguishably
-worse on PR-AUC — its interval (0.622–0.814) barely touches the tree
-models' (0.802–0.933) — confirming the nonlinear boundary XGBoost is
+worse on PR-AUC - its interval (0.622-0.814) barely touches the tree
+models' (0.802-0.933) - confirming the nonlinear boundary XGBoost is
 fitting is doing real work, not just adding complexity for its own sake.
 
 ### Is the model calibrated? Reliability diagram and Brier score
@@ -312,7 +342,7 @@ fitting is doing real work, not just adding complexity for its own sake.
 
 A well-calibrated model's points sit on the diagonal: when it says "70%
 fraud probability," 70% of those rows should actually be fraud. Binning
-by predicted probability doesn't work the usual ways here — with ~0.17%
+by predicted probability doesn't work the usual ways here - with ~0.17%
 fraud, equal-width bins dump nearly everything into the first bin, and
 equal-count quantile bins fare no better, since even the top 10%-by-count
 bin is still overwhelmingly confident true negatives. `reliability_diagram_data()`
@@ -322,11 +352,11 @@ high-confidence tail where fraud lives.
 
 The diagram shows what the Brier scores above already suggested: SMOTE's
 highest-probability bin sits visibly below the diagonal (~0.67 predicted
-vs. ~0.51 observed) — its confidence is inflated, a known side effect of
+vs. ~0.51 observed) - its confidence is inflated, a known side effect of
 training on synthetically rebalanced data. `scale_pos_weight` tracks the
 diagonal closely (~0.93 predicted vs. ~0.82 observed). The linear
-baseline never gets confident at all — its highest bin barely clears
-0.07 — and that's consistent with its much *higher* (worse) Brier score:
+baseline never gets confident at all - its highest bin barely clears
+0.07 - and that's consistent with its much *higher* (worse) Brier score:
 with ~0.17% fraud, Brier score is dominated by how close to 0 a model
 gets on the overwhelming majority of true negatives, and a model that
 never commits strongly in either direction pays for that on every one of
@@ -336,7 +366,7 @@ tail is.
 ### Picking an operating threshold by cost, not F1
 
 F1 treats a false positive and a missed fraud as equally costly. No fraud
-team believes that — a real trade-off needs real dollar figures.
+team believes that - a real trade-off needs real dollar figures.
 `find_cost_optimal_threshold()` sweeps thresholds minimizing actual
 expected cost, using each test row's real `Amount` as the cost of a
 missed fraud (a fraud that slips through costs exactly what it stole) and
@@ -394,7 +424,7 @@ another.
 ### Does performance hold up on future transactions?
 
 Stratified random splitting (used everywhere else in this README) shuffles
-all transactions together before splitting train/validation/test — the
+all transactions together before splitting train/validation/test - the
 model can end up trained on rows that occur chronologically *after* some
 of its own test rows. A deployed model never gets that luxury: it only
 ever sees the future. `scripts/run_temporal_split_comparison.py` sorts by
@@ -409,7 +439,7 @@ SMOTE+XGBoost approach as production on each split for a fair comparison:
 
 Two honest observations, not one reassuring one:
 
-1. Fraud isn't evenly distributed across the two-day window — the
+1. Fraud isn't evenly distributed across the two-day window - the
    chronological test slice (the later transactions) has a noticeably
    lower fraud rate than the earlier training slice. A temporally
    deployed model would be scored on a naturally different fraud rate
@@ -417,7 +447,7 @@ Two honest observations, not one reassuring one:
 2. Point estimates are directionally lower under the temporal split
    (PR-AUC 0.783 vs. 0.867), but with only ~75 fraud cases in the
    temporal test slice, the confidence intervals overlap substantially
-   with the random split's (0.684-0.868 vs. 0.802-0.924) — this single
+   with the random split's (0.684-0.868 vs. 0.802-0.924) - this single
    comparison can't distinguish "genuinely worse at generalizing to the
    future" from "this particular 56,962-row slice happened to be a bit
    harder." It's suggestive, not proof, and it's exactly the kind of gap
@@ -425,19 +455,10 @@ Two honest observations, not one reassuring one:
 
 ## Limitations
 
-- **Public, widely-used dataset.** `creditcard.csv` is one of the most
-  common fraud-detection benchmarks on Kaggle — useful for a portfolio
-  project, but not a substitute for validation on a real, proprietary
-  transaction stream.
-- **PCA-anonymized features.** V1-V28 are already PCA components from the
-  dataset's original authors; there's no way to do domain-informed feature
-  engineering (merchant category, device fingerprint, velocity checks,
-  etc.) on top of anonymized components.
-- **Two days of transactions.** The entire dataset spans two days from one
-  source. The temporal-split comparison above is a first check on whether
-  the stratified random split (used for the headline metrics) is
-  optimistic, but a two-day window is a thin basis for concluding much
-  about longer-term drift either way.
+- **Two days of transactions.** The temporal-split comparison above is a
+  first check on whether the stratified random split (used for the
+  headline metrics) is optimistic, but a two-day window is a thin basis
+  for concluding much about longer-term drift either way.
 - **Synthetic demo data isn't an accuracy measure.** The "Generate CSV" and
   batch-upload demo flows use `SmartSyntheticGenerator`, which samples each
   of V1-V28 independently from its own real per-class mean/std - it has no
@@ -450,7 +471,7 @@ Two honest observations, not one reassuring one:
   predictions on it say nothing about real-world model accuracy (only
   `artifacts/metrics.json`, from the real Kaggle test split, does).
 - **Portfolio scale.** No monitoring, no drift detection, no A/B-tested
-  threshold, no human-review queue for borderline cases — the pieces a
+  threshold, no human-review queue for borderline cases - the pieces a
   production fraud system would need beyond the model itself.
 
 ## Tests, linting, type checking
