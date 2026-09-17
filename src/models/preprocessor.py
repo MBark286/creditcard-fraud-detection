@@ -4,14 +4,14 @@ Data preprocessing for model training.
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
-from src.core import logger
+from src.core import logger, settings
 
 
 def load_and_split_data(
     data_path: str,
     test_size: float = 0.2,
     val_size: float = 0.1,
-    random_state: int = 42,
+    random_state: int = settings.RANDOM_STATE,
 ):
     """
     Load dataset and create stratified train/validation/test splits.

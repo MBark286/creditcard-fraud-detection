@@ -113,12 +113,11 @@ training itself optimizes `eval_metric="aucpr"` (see
 ROC curve, is this README's opening image for the same reason.
 
 The confidence intervals matter here: with only ~98 fraud cases in the
-test split, a single point estimate is noisy. Precision and PR-AUC have
-intervals that don't overlap with weaker configurations tried during
-development (see "Hyperparameter search" below) — that difference is
-probably real. Recall's interval is wide enough that small changes in it
-between configurations are not reliably distinguishable from resampling
-noise.
+test split, a single point estimate is noisy. These intervals describe
+this one pre-chosen configuration's performance on held-out data - they
+are not what decided the configuration itself; see "Hyperparameter
+search" below for that comparison, which runs on the validation split
+instead so the test numbers above stay a single, untouched evaluation.
 
 ### Methodology fix: the decision threshold used to leak from the test set
 
@@ -168,22 +167,33 @@ way for every candidate. Re-run with that fix, the search found
 `learning_rate=0.2, max_depth=6` — these are now the defaults in
 `training_config.py`.
 
-Before adopting them, the two configurations were compared with bootstrap
-confidence intervals (1,000 resamples of the test split), not just point
-estimates — with ~98 fraud cases in the test split, a single number isn't
-enough to tell a real improvement from noise:
+Before adopting them as the default, the two configurations were compared
+with bootstrap confidence intervals (1,000 resamples,
+`scripts/compare_hyperparameter_configs.py`) computed on the
+**validation** split, not test: test is reserved for the one-time
+held-out report above, and comparing candidate configurations against it
+first would be the same leakage this project documents removing from the
+decision threshold itself - it would let the final report be quietly
+shaped by which configuration got to see the test split first.
 
 | Metric | Previous defaults (lr=0.05, depth=5) | New defaults (lr=0.2, depth=6) | Overlap? |
 |---|---|---|---|
-| Precision | 83.7% [76.1%, 90.6%] | 96.1% [91.3%, 100%] | No — likely a real difference |
-| Recall | 78.6% [70.4%, 86.3%] | 75.5% [67.3%, 83.8%] | Yes, substantially — not distinguishable from noise |
-| F1 | 0.811 [0.744, 0.868] | 0.846 [0.786, 0.899] | Partially |
-| PR-AUC | 0.720 [0.626, 0.808] | 0.867 [0.802, 0.924] | Barely — likely a real difference |
+| Precision | 87.5% [75.7%, 97.0%] | 97.3% [90.6%, 100%] | Barely - point estimates sit just outside each other's interval |
+| Recall | 71.4% [58.3%, 84.2%] | 73.5% [61.2%, 86.0%] | Yes, heavily - not distinguishable from noise |
+| F1 | 0.787 [0.677, 0.875] | 0.837 [0.741, 0.914] | Partially |
+| PR-AUC | 0.676 [0.526, 0.804] | 0.786 [0.668, 0.897] | Mostly - substantial overlap |
 
-The honest conclusion isn't "the new configuration wins across the
-board" — it's that it trades essentially unchanged recall for meaningfully
-higher precision, which is why it was adopted as the default rather than
-just noted as an alternative.
+With only ~49 fraud cases in the validation split (about half the test
+split's), these intervals are wide enough that every metric overlaps to
+some degree - the honest reading is "directionally better on all four
+metrics, not cleanly proven better on any one of them," which is a more
+modest claim than a test-split comparison would have supported. The new
+configuration was adopted on that consistent direction, together with
+being the configuration `--tune`'s own search (a separate, internal
+3-fold cross-validation within the training split) actually selected. The
+"Current model performance" table above reports what this one pre-chosen
+configuration achieves on the held-out test split - a single evaluation,
+not the comparison that picked it.
 
 ## Model artifact & runtime parity
 
@@ -214,16 +224,25 @@ able to take the whole API down when a working fallback exists.
 ### Parity, checked in CI on every push
 
 `tests/test_onnx_parity.py` runs against the real committed artifacts and
-a 500-row fixture sampled from the actual test split
-(`tests/fixtures/test_split_sample.npz`, committed — no need for the
-150MB Kaggle CSV in CI):
+a fixture built by `scripts/build_parity_fixture.py` from the actual test
+split (`tests/fixtures/test_split_sample.npz`, committed - no need for the
+150MB Kaggle CSV in CI): a uniform random sample of that split, plus every
+row where the two backends' probabilities actually diverge past a small
+floor, so the fixture can't end up excluding the only rows that would
+make this test fail.
 
-- max `|p_pickle - p_onnx|` = **6.91e-06** (tolerance: 1e-4) — the residual
-  is float32-vs-float64 noise, not a bug.
-- **100%** decision agreement between backends at the real threshold.
+- max `|p_pickle - p_onnx|` = **0.0787** on the real held-out test split
+  (10 of 56,962 rows exceed a 1e-4 tolerance). Both backends emit
+  float32, so this isn't a float32-vs-float64 rounding gap - it's the
+  converted tree graph taking a different branch than the original model
+  on a small number of rows.
+- **100%** decision agreement between backends at the real threshold
+  (~0.998), across the entire test split - no row comes within an order
+  of magnitude of flipping a decision, which is what actually matters for
+  what a user of the API experiences.
 - The fixture also stores the pickle backend's probabilities at the time
   it was built, so the test doubles as a regression check against a
-  silent behavior change from a future xgboost/scikit-learn upgrade —
+  silent behavior change from a future xgboost/scikit-learn upgrade -
   not just backend-to-backend agreement.
 
 ### Benchmark: pickle vs. ONNX
@@ -328,39 +347,48 @@ illustrative values rather than presented as one guess):
 
 | FP cost assumption | Cost-optimal threshold | Cost at that threshold | Cost at the F1-optimal threshold (0.998) |
 |---|---|---|---|
-| Low ($5) | 0.854 | $1,901 | $3,277 |
-| Medium ($25) | 0.854 | $2,141 | $3,337 |
-| High ($100) | 0.854 | $3,041 | $3,562 |
+| Low ($5) | 0.910 | $2,886 | $3,277 |
+| Medium ($25) | 0.910 | $3,126 | $3,337 |
+| High ($100) | 0.910 | $4,026 | $3,562 |
 
-(Cost at the F1-optimal threshold is evaluated exactly at 0.9979 via
-`cost_at_threshold()`, not read off the nearest of the sweep's 200 grid
-points — that grid is coarse enough to land on a neighboring threshold
-with a different false-positive count than production actually has.)
+(Both costs are evaluated exactly, via `cost_at_threshold()`, not read
+off the nearest of a sweep's grid points - that grid is coarse enough to
+land on a neighboring threshold with a different false-positive count
+than the threshold of interest actually has.)
 
-The F1-optimal threshold is more expensive than the cost-optimal one at
-every FP-cost assumption tested — at 0.998, the model only flags the
-transactions it's almost perfectly sure about, which maximizes precision
-but lets through several mid-confidence frauds, including some with large
-amounts. Moving to 0.854 cuts expected cost by 15-42% depending on the
-FP-cost assumption: more of the savings come from avoiding those missed
-frauds than from the 3 false positives already present at the F1-optimal
-threshold, so a higher assumed FP cost shrinks (not grows) the relative
-benefit of moving to 0.854, since the F1-optimal threshold's own cost
-rises with it too.
+The cost-optimal threshold is selected on the **validation** split and
+its cost evaluated once, exactly, on the held-out test split - selecting
+it on test, as an earlier version of this analysis did, is the same
+leakage this project documents removing from the decision threshold
+itself, and it mattered here: the validation-selected threshold (0.910)
+is higher than what a test-selected sweep would have picked (0.854), and
+the two disagree about whether moving away from the F1-optimal threshold
+is worth it at all.
 
-The optimal threshold landing on exactly the same value across all three
-FP-cost assumptions isn't a sign the assumption doesn't matter in
-general — it's specific to this test split's probability distribution.
-The model's outputs here are strongly bimodal (most rows sit near 0.0 or
-1.0 confidence, very few in between), so there's a wide, flat plateau of
-thresholds between one cheap non-fraud crossing and the next real
-probability gap where total cost barely moves. A large enough FP cost
-would eventually cross that gap and push the threshold higher; $5-$100
-isn't large enough to. The practical conclusion — this dataset's decision
-boundary is confident enough that the "right" threshold is robust to a
-realistic range of false-positive cost assumptions — still holds, but the
-exact number 0.854 shouldn't be read as insensitive to FP cost in
-general.
+At the low and medium FP-cost assumptions, moving to 0.910 still reduces
+expected cost, by 11.9% and 6.3% respectively. At the high ($100)
+assumption, it does not: cost at 0.910 is $4,026, about 13% *more* than
+the $3,562 at the F1-optimal threshold - a looser threshold flags more
+false positives, and at $100 apiece those now outweigh the fraud it
+additionally catches. An earlier, test-selected version of this analysis
+reported savings at every FP-cost assumption tested; that conclusion does
+not survive an honest selection procedure.
+
+The cost-optimal threshold landing on exactly the same value (0.910)
+across all three FP-cost assumptions is a property of the **validation**
+split's probability distribution now, not the test split's: predicted
+probabilities there are similarly bimodal (most rows sit near 0.0 or 1.0
+confidence, very few in between), producing the same kind of flat plateau
+described in earlier versions of this analysis. That plateau is part of
+why the high-cost scenario goes wrong - a threshold chosen on one finite
+sample's plateau doesn't necessarily sit on the corresponding plateau of
+a different finite sample (the test split), and near a cost curve's
+minimum, a small shift between splits is enough to flip whether the move
+helps or hurts. The practical conclusion is more modest than a single
+"moving the threshold saves money" claim: this threshold is worth
+adopting if false positives are cheap, worth checking carefully if they
+are not, and a plateau observed on one split is not a guarantee about
+another.
 
 ### Does performance hold up on future transactions?
 

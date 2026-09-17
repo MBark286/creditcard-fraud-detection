@@ -17,7 +17,7 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 
-from src.core import logger
+from src.core import logger, settings
 
 
 def find_optimal_threshold(model, X_val: np.ndarray, y_val: np.ndarray) -> float:
@@ -65,7 +65,7 @@ def bootstrap_confidence_intervals(
     y_proba: np.ndarray,
     threshold: float,
     n_bootstrap: int = 1000,
-    random_state: int = 42,
+    random_state: int = settings.RANDOM_STATE,
 ) -> dict:
     """
     Bootstrap 95% confidence intervals for precision, recall, F1, and

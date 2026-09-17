@@ -29,13 +29,13 @@ import pandas as pd
 import xgboost as xgb
 from imblearn.over_sampling import SMOTE
 from sklearn.metrics import average_precision_score, confusion_matrix, roc_auc_score
-from sklearn.model_selection import train_test_split
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.core import settings
 from src.models.evaluator import bootstrap_confidence_intervals, find_optimal_threshold
 from src.models.features import create_features_pipeline
+from src.models.preprocessor import load_and_split_data
 from src.models.training_config import PRODUCTION_MODEL_PARAMS
 
 # Imported, not duplicated: same hyperparameters as production and the
@@ -48,19 +48,15 @@ TEST_SIZE = 0.2
 VAL_SIZE = 0.1
 
 
-def stratified_random_split(df: pd.DataFrame):
-    X = df.drop(columns=["Class", "Time"])
-    y = df["Class"]
-    X_train_full, X_test, y_train_full, y_test = train_test_split(
-        X, y, test_size=TEST_SIZE, random_state=settings.RANDOM_STATE, stratify=y
+def stratified_random_split(data_path: str):
+    # Delegates to the same function the production pipeline uses (rather
+    # than re-implementing the split here) so there is exactly one
+    # definition of "the production split" - two independent copies with
+    # the same test_size/val_size/random_state can look identical today
+    # and still silently diverge later.
+    return load_and_split_data(
+        data_path, test_size=TEST_SIZE, val_size=VAL_SIZE, random_state=settings.RANDOM_STATE
     )
-    X_train, X_val, y_train, y_val = train_test_split(
-        X_train_full, y_train_full,
-        test_size=VAL_SIZE / (1 - TEST_SIZE),
-        random_state=settings.RANDOM_STATE,
-        stratify=y_train_full,
-    )
-    return X_train, X_val, X_test, y_train, y_val, y_test
 
 
 def temporal_split(df: pd.DataFrame):
@@ -136,7 +132,7 @@ def main() -> None:
 
     df = pd.read_csv(args.data)
 
-    random_parts = stratified_random_split(df)
+    random_parts = stratified_random_split(args.data)
     temporal_parts = temporal_split(df)
 
     results = [
