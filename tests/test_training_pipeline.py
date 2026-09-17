@@ -6,14 +6,22 @@ real ~150MB Kaggle CSV, so these run in CI without any external data. This
 is also the test that would have caught the historical SMOTE/Pipeline
 AttributeError and the evaluator's IndexError risk.
 """
+import importlib.util
 import json
+import sys
+from pathlib import Path
 
 import joblib
 import numpy as np
+import pandas as pd
 import pytest
 from sklearn.metrics import precision_recall_curve
 
-from src.models.evaluator import evaluate_model, find_optimal_threshold
+from src.models.evaluator import (
+    bootstrap_confidence_intervals,
+    evaluate_model,
+    find_optimal_threshold,
+)
 from src.models.features import create_features_pipeline
 from src.models.onnx_export import export_onnx
 from src.models.preprocessor import load_and_split_data
@@ -45,6 +53,23 @@ def synthetic_csv(tmp_path):
     return path
 
 
+def _load_train_pipeline_module():
+    spec = importlib.util.spec_from_file_location(
+        "train_pipeline_under_test",
+        Path(__file__).parent.parent / "scripts" / "train_pipeline.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    # Registering in sys.modules (the standard importlib recipe) matters
+    # here beyond style: leaving it unregistered lets the module - and the
+    # XGBoost model/ONNX session it creates via main() - get garbage
+    # collected at an arbitrary point rather than during normal interpreter
+    # shutdown, which crashes native cleanup when this runs alongside the
+    # rest of the suite under coverage tracing.
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_load_and_split_data_drops_time_and_stratifies(synthetic_csv):
     X_train, X_val, X_test, y_train, y_val, y_test = load_and_split_data(
         str(synthetic_csv), test_size=0.2, val_size=0.1
@@ -55,9 +80,12 @@ def test_load_and_split_data_drops_time_and_stratifies(synthetic_csv):
 
     n_total = len(X_train) + len(X_val) + len(X_test)
     assert n_total == 400
-    # Stratification should keep the fraud rate roughly similar across splits.
+    # Stratification should keep each split's fraud rate close to the
+    # full dataset's, not just within some wide plausible band.
+    df = pd.read_csv(synthetic_csv)
+    full_fraud_rate = df["Class"].mean()
     for y in (y_train, y_val, y_test):
-        assert 0.05 < y.mean() < 0.25
+        assert y.mean() == pytest.approx(full_fraud_rate, abs=0.01)
 
 
 def test_create_features_pipeline_scales_amount_and_passes_v_columns_through(synthetic_csv):
@@ -167,6 +195,65 @@ def test_evaluate_model_writes_expected_metrics_schema(tmp_path, synthetic_csv):
     # Sanity: the synthetic fraud pattern is strongly separable, so a model
     # trained on it should do meaningfully better than random guessing.
     assert metrics["roc_auc"] > 0.8
+
+
+def test_bootstrap_confidence_intervals_bracket_the_point_estimate_and_widen_with_confidence():
+    """
+    Guards two properties the function's own docstring promises: the
+    threshold is held fixed across resamples (not re-searched per
+    resample), and the interval is actually tied to that threshold.
+    Neither property is implied by "0 <= lo <= hi <= 1", which any
+    interval trivially satisfies.
+    """
+    rng = np.random.RandomState(7)
+    n = 2000
+    y_proba = rng.uniform(0, 1, n)
+    y_test = (y_proba + rng.normal(0, 0.15, n) > 0.5).astype(int)
+    # Deliberately off-center: y_proba is uniform(0, 1), so its median sits
+    # near 0.5 in every resample. A threshold far from that, like 0.7, is
+    # what exposes a per-resample threshold search - it would keep landing
+    # near 0.5 instead of honoring the fixed value passed in.
+    threshold = 0.7
+
+    def point_estimate(metric_key):
+        pred = (y_proba >= threshold).astype(int)
+        tp = int(((pred == 1) & (y_test == 1)).sum())
+        fp = int(((pred == 1) & (y_test == 0)).sum())
+        fn = int(((pred == 0) & (y_test == 1)).sum())
+        precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+        recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+        if metric_key == "precision":
+            return precision
+        if metric_key == "recall":
+            return recall
+        raise ValueError(metric_key)
+
+    result = bootstrap_confidence_intervals(
+        y_test, y_proba, threshold, n_bootstrap=500, random_state=1
+    )
+
+    precision_point = point_estimate("precision")
+    recall_point = point_estimate("recall")
+    lo_p, hi_p = result["precision_ci95"]
+    lo_r, hi_r = result["recall_ci95"]
+    assert lo_p <= precision_point <= hi_p, (
+        f"95% CI [{lo_p}, {hi_p}] does not bracket the point estimate {precision_point} "
+        f"computed at the SAME fixed threshold - the resample threshold must not move."
+    )
+    assert lo_r <= recall_point <= hi_r
+    # A 95% interval over 500 resamples of a noisy metric should not be a
+    # sliver - too narrow a band means the percentile cut isn't the one
+    # documented (2.5/97.5).
+    assert (hi_p - lo_p) > 0.01
+
+    # A threshold moved well away from the base one must produce a
+    # different interval, proving it's actually tied to the threshold
+    # passed in, not independent of it.
+    moved_threshold = 0.9
+    result_moved = bootstrap_confidence_intervals(
+        y_test, y_proba, moved_threshold, n_bootstrap=500, random_state=1
+    )
+    assert result_moved["precision_ci95"] != result["precision_ci95"]
 
 
 @pytest.mark.parametrize(
@@ -316,3 +403,56 @@ def test_export_onnx_produces_a_graph_matching_the_pickle_model(tmp_path, synthe
     pickle_proba = pickle_backend.predict_proba(X_test[feature_names])
     onnx_proba = onnx_backend.predict_proba(X_test[feature_names])
     assert np.abs(pickle_proba - onnx_proba).max() < 1e-4
+
+
+def test_train_pipeline_main_selects_threshold_on_validation_not_test(
+    monkeypatch, tmp_path, synthetic_csv
+):
+    """
+    scripts/train_pipeline.py has no test driving its actual main() entry
+    point, so nothing catches a regression at the call site itself (as
+    opposed to inside find_optimal_threshold, which IS covered elsewhere).
+    Spy on the name as scripts/train_pipeline.py itself has it bound
+    (import binds a local reference in that module's namespace, so
+    patching src.models.evaluator.find_optimal_threshold would not be
+    observed here) and assert it is called with the validation split's
+    row count, not the test split's.
+    """
+    train_pipeline = _load_train_pipeline_module()
+
+    X_train, X_val, X_test, y_train, y_val, y_test = load_and_split_data(str(synthetic_csv))
+
+    real_find_optimal_threshold = train_pipeline.find_optimal_threshold
+    calls = []
+
+    def spy(model, X, y):
+        calls.append(len(X))
+        return real_find_optimal_threshold(model, X, y)
+
+    monkeypatch.setattr(train_pipeline, "find_optimal_threshold", spy)
+
+    real_training_config = train_pipeline.TrainingConfig
+
+    def fast_config_factory(artifacts_dir=None):
+        cfg = real_training_config(artifacts_dir=artifacts_dir)
+        cfg.model_params = dict(FAST_PARAMS)
+        return cfg
+
+    monkeypatch.setattr(train_pipeline, "TrainingConfig", fast_config_factory)
+    monkeypatch.setattr(
+        sys, "argv",
+        ["train_pipeline.py", "--data", str(synthetic_csv), "--output", str(tmp_path)],
+    )
+
+    train_pipeline.main()
+
+    assert len(calls) == 1
+    assert calls[0] == len(X_val), (
+        f"find_optimal_threshold was called with {calls[0]} rows, but the "
+        f"validation split has {len(X_val)} rows (test has {len(X_test)}) - "
+        f"the threshold must be selected on validation, never on test."
+    )
+
+    with open(tmp_path / "metrics.json") as f:
+        metrics = json.load(f)
+    assert 0.0 <= metrics["threshold"] <= 1.0

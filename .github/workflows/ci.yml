@@ -44,7 +44,7 @@ jobs:
         run: poetry run mypy src
 
       - name: Test (pytest)
-        run: poetry run pytest --cov=src --cov-report=term-missing
+        run: poetry run pytest
 
   docker:
     runs-on: ubuntu-latest
