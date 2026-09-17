@@ -13,11 +13,13 @@ def test_settings_ignores_unknown_env_file_keys(tmp_path):
     env_file = tmp_path / ".env"
     env_file.write_text("SOME_STALE_KEY_FROM_A_PRIOR_REFACTOR=oops\n")
 
-    Settings(_env_file=str(env_file))  # must not raise
+    Settings(_env_file=str(env_file))  # type: ignore[call-arg]  # must not raise
 
 
 def test_cors_origins_accepts_plain_comma_separated_string():
-    settings = Settings(CORS_ORIGINS="https://a.com,https://b.com")
+    # The field is declared list[str]; the pre-validator below accepts a
+    # plain str at runtime and coerces it, which mypy can't see statically.
+    settings = Settings(CORS_ORIGINS="https://a.com,https://b.com")  # type: ignore[arg-type]
     assert settings.CORS_ORIGINS == ["https://a.com", "https://b.com"]
 
 

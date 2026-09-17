@@ -75,7 +75,12 @@ def test_predict_single_uses_the_correct_feature_order(client):
     assert body["probability"] == pytest.approx(2.5033950806e-06, abs=1e-9)
 
 
-def test_model_state_feature_names_match_artifact_order(client):
+def test_model_state_feature_names_match_artifact_order(client):  # noqa: ARG001
+    # `client` is unused by name but not by effect: entering the TestClient
+    # context manager runs the app's lifespan, which populates the module-
+    # level model_state singleton this test reads directly below. Renaming
+    # the parameter would break pytest's fixture lookup, which matches by
+    # name.
     import json
 
     from src.api.dependencies import model_state

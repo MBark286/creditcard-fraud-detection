@@ -7,8 +7,8 @@ from .synthetic import SmartSyntheticGenerator
 
 __all__ = [
     "FraudPredictor",
-    "SmartSyntheticGenerator",
     "InferenceBackend",
     "OnnxBackend",
     "PickleBackend",
+    "SmartSyntheticGenerator",
 ]

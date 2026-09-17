@@ -8,7 +8,9 @@ def test_reliability_diagram_bins_cover_all_rows():
     y_proba = rng.beta(0.5, 20, size=2000)  # heavily right-skewed, like real fraud scores
     y_true = rng.binomial(1, y_proba)
 
-    mean_predicted, observed_rate, bin_counts = reliability_diagram_data(y_true, y_proba, n_bins=10)
+    mean_predicted, _observed_rate, bin_counts = reliability_diagram_data(
+        y_true, y_proba, n_bins=10
+    )
 
     # Every row must land in exactly one bin — the only assertion here that
     # isn't already guaranteed by construction (the function only ever
@@ -79,7 +81,9 @@ def test_reliability_diagram_uses_log_spacing_not_linear():
     y_proba = 10 ** rng.uniform(-4, -1, size=n)
     y_true = rng.binomial(1, y_proba)
 
-    mean_predicted, observed_rate, bin_counts = reliability_diagram_data(y_true, y_proba, n_bins=10)
+    mean_predicted, _observed_rate, _bin_counts = reliability_diagram_data(
+        y_true, y_proba, n_bins=10
+    )
 
     # Log-spaced edges from floor (~1e-4) to 1.0 spread this range across
     # most of the 10 bins, so several land above 1e-3. Linear edges over
@@ -104,7 +108,7 @@ def test_cost_optimal_threshold_prefers_catching_an_expensive_fraud():
     fn_costs = np.array([10_000.0, 0, 0, 0, 0])  # only the fraud row's cost matters
     fp_cost = 5.0
 
-    threshold, thresholds, costs = find_cost_optimal_threshold(y_true, y_proba, fn_costs, fp_cost)
+    threshold, thresholds, _costs = find_cost_optimal_threshold(y_true, y_proba, fn_costs, fp_cost)
 
     # Must be low enough that the 0.6-probability fraud row gets flagged.
     assert threshold <= 0.6
@@ -158,7 +162,7 @@ def test_cost_optimal_threshold_resolves_a_known_interior_optimum():
     fn_costs = np.array([100.0, 100.0, 0, 0, 0, 0, 0, 0, 0, 0])
     fp_cost = 20.0
 
-    threshold, thresholds, costs = find_cost_optimal_threshold(y_true, y_proba, fn_costs, fp_cost)
+    threshold, thresholds, _costs = find_cost_optimal_threshold(y_true, y_proba, fn_costs, fp_cost)
 
     grid_step = thresholds[1] - thresholds[0]
     # The known-good window: at any threshold in (0.85, 0.9], only the

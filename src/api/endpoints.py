@@ -24,7 +24,6 @@ from .schemas import (
 
 router = APIRouter()
 
-BATCH_PREVIEW_ROWS = 20
 # Neither limit alone is enough: bytes-per-row varies by more than an
 # order of magnitude depending on column values, so a byte cap without a
 # row cap (or vice versa) still lets an adversarial or just-large upload
@@ -146,7 +145,6 @@ async def predict_batch(
             total_transactions=total,
             fraud_detected=fraud_count,
             fraud_rate=f"{(fraud_count / total * 100) if total else 0:.2f}%",
-            results_preview=results[:BATCH_PREVIEW_ROWS],
             all_results=results,
         )
     except pd.errors.ParserError as e:
@@ -166,9 +164,10 @@ def generate_csv(request: GenerateRequest):
     """
     Generate synthetic fraud dataset.
 
-    A plain (non-async) def: generating up to MAX_SAMPLES rows is
-    CPU-bound numpy work with no awaiting, so it runs in the worker
-    threadpool rather than blocking the event loop.
+    A plain (non-async) def: generating up to 100,000 rows (the
+    GenerateRequest.n_samples ceiling) is CPU-bound numpy work with no
+    awaiting, so it runs in the worker threadpool rather than blocking
+    the event loop.
     """
     try:
         logger.info(f"Generating {request.n_samples} samples (fraud_rate={request.fraud_rate:.1%})")

@@ -36,8 +36,12 @@ class ModelState:
         """
         artifacts_path = Path(artifacts_dir) if artifacts_dir else settings.ARTIFACTS_DIR
 
-        feature_names_path = artifacts_path / "feature_names.json"
-        metrics_path = artifacts_path / "metrics.json"
+        # Filenames come from settings.*_PATH (via .name), not repeated
+        # literals, so there's one place that says what each artifact is
+        # actually called - artifacts_path is still whatever directory
+        # this call was given, default or overridden.
+        feature_names_path = artifacts_path / settings.FEATURE_NAMES_PATH.name
+        metrics_path = artifacts_path / settings.METRICS_PATH.name
 
         logger.info(f"Loading model artifacts from {artifacts_path}")
 
@@ -72,15 +76,15 @@ class ModelState:
 
     def _load_pickle_backend(self, artifacts_path: Path) -> PickleBackend:
         assert self.feature_names is not None  # set by load_artifacts before this is called
-        model = joblib.load(artifacts_path / "model_data.pkl")
-        scaler = joblib.load(artifacts_path / "scaler.pkl")
+        model = joblib.load(artifacts_path / settings.MODEL_PATH.name)
+        scaler = joblib.load(artifacts_path / settings.SCALER_PATH.name)
         return PickleBackend(scaler, model, self.feature_names)
 
     def _load_onnx_backend(self, artifacts_path: Path) -> OnnxBackend:
         assert self.feature_names is not None  # set by load_artifacts before this is called
         import onnxruntime as ort
 
-        session = ort.InferenceSession(str(artifacts_path / "model.onnx"))
+        session = ort.InferenceSession(str(artifacts_path / settings.ONNX_MODEL_PATH.name))
         return OnnxBackend(session, self.feature_names)
 
 

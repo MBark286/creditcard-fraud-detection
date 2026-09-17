@@ -116,8 +116,6 @@
 
         input[type="number"],
         input[type="file"],
-        input[type="text"],
-        textarea,
         select {
             width: 100%;
             padding: 12px;
@@ -129,8 +127,6 @@
 
         input[type="number"]:focus,
         input[type="file"]:focus,
-        input[type="text"]:focus,
-        textarea:focus,
         select:focus {
             outline: none;
             border-color: var(--primary);
@@ -329,19 +325,6 @@
             overflow-y: auto;
             border: 1px solid var(--border);
             border-radius: 8px;
-        }
-
-        .batch-result-item {
-            padding: 12px;
-            border-bottom: 1px solid var(--border);
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            font-size: 13px;
-        }
-
-        .batch-result-item:last-child {
-            border-bottom: none;
         }
 
         .badge {
@@ -843,7 +826,7 @@
         }
 
         function displayBatchResults(data) {
-            batchResults = data.all_results || data.results_preview || [];
+            batchResults = data.all_results;
             batchResults.sort((a, b) => b.probability - a.probability);
             
             currentBatchPage = 0;

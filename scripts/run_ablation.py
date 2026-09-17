@@ -50,7 +50,7 @@ def evaluate_variant(name, y_test, y_proba, threshold):
     )
 
     y_pred = (y_proba >= threshold).astype(int)
-    tn, fp, fn, tp = confusion_matrix(y_test, y_pred).ravel()
+    _tn, fp, fn, tp = confusion_matrix(y_test, y_pred).ravel()
     precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
     recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
     f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
@@ -91,7 +91,6 @@ def main() -> None:
     y_test_arr = y_test.to_numpy()
 
     results = []
-    proba_by_variant = {}
 
     # --- Variant 1: SMOTE (the production approach) ---
     X_res, y_res = SMOTE(random_state=settings.RANDOM_STATE).fit_resample(X_train_s, y_train_arr)
@@ -100,7 +99,6 @@ def main() -> None:
     smote_threshold = find_optimal_threshold(smote_model, X_val_s, y_val_arr)
     smote_proba = smote_model.predict_proba(X_test_s)[:, 1]
     results.append(evaluate_variant("SMOTE", y_test_arr, smote_proba, smote_threshold))
-    proba_by_variant["SMOTE"] = smote_proba
 
     # --- Variant 2: scale_pos_weight, no resampling ---
     n_pos = int(y_train_arr.sum())
@@ -113,7 +111,6 @@ def main() -> None:
     spw_result = evaluate_variant("scale_pos_weight", y_test_arr, spw_proba, spw_threshold)
     spw_result["scale_pos_weight"] = scale_pos_weight
     results.append(spw_result)
-    proba_by_variant["scale_pos_weight"] = spw_proba
 
     # --- Variant 3: plain logistic regression baseline ---
     baseline_model = LogisticRegression(

@@ -50,8 +50,10 @@ def main() -> None:
         help=(
             "Search for XGBoost hyperparameters (RandomizedSearchCV, PR-AUC, "
             "3-fold CV) instead of using the hand-picked defaults in "
-            "TrainingConfig. Slower, but tunes max_depth/learning_rate/"
-            "n_estimators to the actual data instead of guessing them."
+            "TrainingConfig. Slower, but tunes max_depth/learning_rate to "
+            "the actual data. n_estimators is not searched: it stays fixed "
+            "at N_ESTIMATORS_CEILING, and early stopping decides the real "
+            "tree count the same way it does for the hand-picked defaults."
         ),
     )
     args = parser.parse_args()

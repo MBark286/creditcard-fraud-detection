@@ -64,12 +64,9 @@ class Settings(BaseSettings):
     CORS_ORIGINS: list[str] = ["*"]
 
     # ===== SYNTHETIC DATA GENERATION =====
-    MIN_SAMPLES: int = 10
-    MAX_SAMPLES: int = 100_000
-    MIN_FRAUD_RATE: float = 0.001  # 0.1%
-    MAX_FRAUD_RATE: float = 1.0  # 100%
-    DEFAULT_FRAUD_RATE: float = 0.1
-    DEFAULT_SAMPLES: int = 1000
+    # The actual bounds (10-100,000 samples, 0.1-100% fraud rate) live in
+    # GenerateRequest (src/api/schemas.py) - real Field constraints, not
+    # settings nothing reads.
     RANDOM_STATE: int = 42
 
     # ===== LOGGING =====

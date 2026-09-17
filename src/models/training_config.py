@@ -43,13 +43,16 @@ class Config:
         self.artifacts_dir = Path(artifacts_dir) if artifacts_dir else settings.ARTIFACTS_DIR
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
 
-        # Artifact paths (names must match src.core.settings)
-        self.model_path = self.artifacts_dir / "model_data.pkl"
-        self.scaler_path = self.artifacts_dir / "scaler.pkl"
-        self.onnx_path = self.artifacts_dir / "model.onnx"
-        self.onnx_meta_path = self.artifacts_dir / "model_meta.json"
-        self.feature_names_path = self.artifacts_dir / "feature_names.json"
-        self.metrics_path = self.artifacts_dir / "metrics.json"
+        # Artifact filenames come from settings.*_PATH (via .name), the
+        # same source src.api.dependencies.ModelState loads from, so
+        # there is exactly one place declaring what each artifact is
+        # called - this directory can still differ from settings'.
+        self.model_path = self.artifacts_dir / settings.MODEL_PATH.name
+        self.scaler_path = self.artifacts_dir / settings.SCALER_PATH.name
+        self.onnx_path = self.artifacts_dir / settings.ONNX_MODEL_PATH.name
+        self.onnx_meta_path = self.artifacts_dir / settings.MODEL_META_PATH.name
+        self.feature_names_path = self.artifacts_dir / settings.FEATURE_NAMES_PATH.name
+        self.metrics_path = self.artifacts_dir / settings.METRICS_PATH.name
         self.pr_curve_path = self.artifacts_dir / "pr_curve.png"
 
         self.model_params = dict(PRODUCTION_MODEL_PARAMS)

@@ -215,8 +215,9 @@ directly. Three reasons, in order of how much they matter:
    without crossing your fingers. The parity test below is what turns "I
    exported to ONNX" into "I know the export is correct."
 
-`INFERENCE_BACKEND` in `src/core/config.py` can be set to `"pickle"` to
-force the fallback path; if the ONNX artifact is missing or fails to load,
+`INFERENCE_BACKEND` (an env var read by `src/core/config.py`, see
+`.env.example`) can be set to `"pickle"` to force the fallback path; if the
+ONNX artifact is missing or fails to load,
 `ModelState` falls back to it automatically and logs a warning (see
 `src/api/dependencies.py`) — a version-sensitive export step shouldn't be
 able to take the whole API down when a working fallback exists.
@@ -455,12 +456,15 @@ Two honest observations, not one reassuring one:
 ## Tests, linting, type checking
 
 ```bash
-poetry run pytest --cov=src --cov-report=term-missing
+poetry run pytest
 poetry run ruff check .
-poetry run mypy src
+poetry run mypy src scripts tests
 ```
 
-All three run in CI on every push/PR to `main` (see `.github/workflows/ci.yml`).
+`pytest` picks up its coverage flags and fail-under gate from
+`[tool.pytest.ini_options]` in `pyproject.toml`, so a plain `pytest` run and
+CI measure exactly the same thing. All three of these, plus a Docker build,
+run in CI on every push/PR to `main` (see `.github/workflows/ci.yml`).
 
 ## License
 

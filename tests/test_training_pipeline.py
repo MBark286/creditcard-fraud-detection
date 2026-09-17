@@ -58,6 +58,7 @@ def _load_train_pipeline_module():
         "train_pipeline_under_test",
         Path(__file__).parent.parent / "scripts" / "train_pipeline.py",
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     # Registering in sys.modules (the standard importlib recipe) matters
     # here beyond style: leaving it unregistered lets the module - and the
@@ -105,7 +106,7 @@ def test_create_features_pipeline_scales_amount_and_passes_v_columns_through(syn
 
 
 def test_train_model_produces_a_working_classifier(tmp_path, synthetic_csv):
-    X_train, X_val, X_test, y_train, y_val, y_test = load_and_split_data(str(synthetic_csv))
+    X_train, X_val, X_test, y_train, y_val, _y_test = load_and_split_data(str(synthetic_csv))
     scaler = create_features_pipeline()
     X_train_s = scaler.fit_transform(X_train)
     X_val_s = scaler.transform(X_val)
@@ -135,7 +136,7 @@ def test_evaluate_model_reports_at_the_given_threshold_not_a_searched_one(tmp_pa
     """
 
     class _StubModel:
-        def predict_proba(self, X):
+        def predict_proba(self, _X):
             # Fixed probabilities: 0.9 for the first two rows, 0.1 for the
             # rest — chosen so different thresholds give different, easily
             # hand-computed confusion matrices.
@@ -306,7 +307,7 @@ def test_find_optimal_threshold_picks_a_real_threshold_on_edge_case_curves(y_val
     """
 
     class _FixedProbaModel:
-        def predict_proba(self, X):
+        def predict_proba(self, _X):
             return np.column_stack([1 - proba, proba])
 
     X_val = np.zeros((len(y_val), 3))
@@ -319,11 +320,17 @@ def test_find_optimal_threshold_picks_a_real_threshold_on_edge_case_curves(y_val
 
 
 def test_config_paths_match_what_the_api_loader_expects(tmp_path):
+    from src.core import settings
+
     cfg = Config(artifacts_dir=str(tmp_path))
-    assert cfg.model_path.name == "model_data.pkl"
-    assert cfg.scaler_path.name == "scaler.pkl"
-    assert cfg.feature_names_path.name == "feature_names.json"
-    assert cfg.metrics_path.name == "metrics.json"
+    # Compared against settings, not repeated literals - both Config and
+    # src.api.dependencies.ModelState derive filenames from settings.*_PATH,
+    # so this catches the two definitions drifting apart, not just a
+    # hardcoded expectation agreeing with itself.
+    assert cfg.model_path.name == settings.MODEL_PATH.name
+    assert cfg.scaler_path.name == settings.SCALER_PATH.name
+    assert cfg.feature_names_path.name == settings.FEATURE_NAMES_PATH.name
+    assert cfg.metrics_path.name == settings.METRICS_PATH.name
     assert tmp_path.exists()
 
 
@@ -384,7 +391,7 @@ def test_export_onnx_produces_a_graph_matching_the_pickle_model(tmp_path, synthe
 
     from src.services.inference_backend import OnnxBackend, PickleBackend
 
-    X_train, X_val, X_test, y_train, y_val, y_test = load_and_split_data(str(synthetic_csv))
+    X_train, X_val, X_test, y_train, y_val, _y_test = load_and_split_data(str(synthetic_csv))
     feature_names = list(X_train.columns)
 
     scaler = create_features_pipeline()
@@ -436,7 +443,7 @@ def test_train_pipeline_main_selects_threshold_on_validation_not_test(
     """
     train_pipeline = _load_train_pipeline_module()
 
-    X_train, X_val, X_test, y_train, y_val, y_test = load_and_split_data(str(synthetic_csv))
+    _X_train, X_val, X_test, _y_train, _y_val, _y_test = load_and_split_data(str(synthetic_csv))
 
     real_find_optimal_threshold = train_pipeline.find_optimal_threshold
     calls = []

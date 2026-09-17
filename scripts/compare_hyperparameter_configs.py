@@ -67,7 +67,7 @@ def evaluate_on_validation(model, X_val_s, y_val_arr) -> dict:
     y_proba = model.predict_proba(X_val_s)[:, 1]
 
     y_pred = (y_proba >= threshold).astype(int)
-    tn, fp, fn, tp = confusion_matrix(y_val_arr, y_pred).ravel()
+    _tn, fp, fn, tp = confusion_matrix(y_val_arr, y_pred).ravel()
     precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
     recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
     f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
@@ -96,7 +96,7 @@ def main() -> None:
     output_dir = Path(args.output)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    X_train, X_val, X_test, y_train, y_val, y_test = load_and_split_data(args.data)
+    X_train, X_val, _X_test, y_train, y_val, _y_test = load_and_split_data(args.data)
 
     scaler = create_features_pipeline()
     X_train_s = scaler.fit_transform(X_train)
