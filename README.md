@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/MBark286/creditcard-fraud-detection/actions/workflows/ci.yml/badge.svg)](https://github.com/MBark286/creditcard-fraud-detection/actions/workflows/ci.yml)
 
-🔗 **[Live demo](https://creditcard-fraud-detection-ptpa.onrender.com/)** - hosted on Render's free tier; the first request after a period of inactivity can take 20-40s to wake up.
+🔗 **[Live demo](https://creditcard-fraud-detection-ptpa.onrender.com/)** - hosted on Render's free tier; the first request after a period of inactivity can take up to a minute while the instance wakes up.
 
 Credit card fraud detection: an XGBoost classifier trained on the [Kaggle
 Credit Card Fraud dataset](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud),
@@ -487,6 +487,26 @@ poetry run mypy src scripts tests
 CI measure exactly the same thing. All three of these, plus a Docker build,
 run in CI on every push/PR to `main` (see `.github/workflows/ci.yml`).
 
+## Dataset and citation
+
+The data is the [Credit Card Fraud Detection dataset](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud) published on Kaggle by the Machine Learning Group of ULB (Université Libre de Bruxelles).
+It was collected and analysed during a research collaboration between Worldline and the ULB Machine Learning Group.
+It is not included in this repository: download `creditcard.csv` from the Kaggle page (a free Kaggle account is required) and place it at `artifacts/creditcard.csv`, as described in "Retraining the model" above.
+Kaggle lists it under the Open Database License (database) and the Database Contents License (contents).
+
+The dataset authors ask users to cite their work, starting with:
+
+> Andrea Dal Pozzolo, Olivier Caelen, Reid A. Johnson and Gianluca Bontempi.
+> Calibrating Probability with Undersampling for Unbalanced Classification.
+> In Symposium on Computational Intelligence and Data Mining (CIDM), IEEE, 2015.
+
+The full list of related publications is on the Kaggle dataset page.
+
 ## License
 
-MIT
+MIT, for the code in this repository.
+The dataset keeps its own license (see above).
+
+---
+
+Built with AI coding assistance; the design decisions and the review of every change are mine.
