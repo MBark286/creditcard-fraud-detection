@@ -555,7 +555,7 @@
 
                 <div class="form-group">
                     <label for="numSamples">Number of Samples</label>
-                    <input type="number" id="numSamples" placeholder="1000" min="10" max="100000" value="1000">
+                    <input type="number" id="numSamples" placeholder="1000" min="10" max="20000" value="1000">
                 </div>
 
                 <div class="form-group">
@@ -587,7 +587,7 @@
                     <ul style="margin-left: 20px; margin-bottom: 12px;">
                         <li>Precision: <span id="infoPrecision">-</span> (of flagged transactions, this share are truly fraudulent)</li>
                         <li>Recall: <span id="infoRecall">-</span> (catches this share of actual frauds)</li>
-                        <li>ROC-AUC: <span id="infoRocAuc">-</span> (discrimination ability)</li>
+                        <li>PR-AUC: <span id="infoPrAuc">-</span> (ranking quality on the rare fraud class)</li>
                     </ul>
                     <p style="margin-bottom: 12px;">
                         <strong>Features:</strong> The model analyzes 28 PCA-transformed features + transaction amount to detect unusual patterns.
@@ -638,7 +638,7 @@
 
                 setText('infoPrecision', pct(health.precision));
                 setText('infoRecall', pct(health.recall));
-                setText('infoRocAuc', health.roc_auc != null ? health.roc_auc.toFixed(3) : 'n/a');
+                setText('infoPrAuc', health.pr_auc != null ? health.pr_auc.toFixed(3) : 'n/a');
                 if (health.medium_risk_ratio != null) {
                     mediumRiskRatio = health.medium_risk_ratio;
                 }
@@ -841,9 +841,9 @@
         // per-class statistics - instead of a separate, hand-tuned
         // client-side guess. GenerateRequest requires n_samples >= 10, so
         // 10 rows are generated and one is picked at random (see below);
-        // SmartSyntheticGenerator computes n_fraud = int(n_samples *
+        // SmartSyntheticGenerator computes n_fraud = round(n_samples *
         // fraud_rate), so fraud_rate=1.0 makes all 10 rows fraud and
-        // fraud_rate=0.001 (the schema's floor) makes int(10 * 0.001) == 0
+        // fraud_rate=0.001 (the schema's floor) makes round(10 * 0.001) == 0
         // fraud rows, i.e. all 10 normal - either way every row is
         // guaranteed the requested class, not a coin flip.
         async function fillFeaturesFromGeneratedRow(fraudRate, button) {
@@ -1037,7 +1037,7 @@
                 html += `
                     <div style="padding: 12px; border-bottom: 1px solid #f0f0f0; display: grid; grid-template-columns: 60px 1fr 100px 100px; gap: 10px; align-items: center; font-size: 13px;">
                         <div style="font-weight: 600; color: #666;">${rowNum}</div>
-                        <div style="color: #333;">#${result.row}</div>
+                        <div style="color: #333;">#${result.row + 1}</div>
                         <div style="font-weight: 500; color: #1e40af;">${(result.probability * 100).toFixed(2)}%</div>
                         <span class="badge badge-${badgeClass}" style="justify-self: start;">${result.risk_level}</span>
                     </div>
@@ -1107,8 +1107,8 @@
                 const numSamples = parseInt(document.getElementById('numSamples').value);
                 const fraudRate = parseFloat(document.getElementById('fraudRate').value) / 100;
 
-                if (isNaN(numSamples) || numSamples < 10 || numSamples > 100000) {
-                    throw new Error('Samples must be between 10 and 100,000');
+                if (isNaN(numSamples) || numSamples < 10 || numSamples > 20000) {
+                    throw new Error('Samples must be between 10 and 20,000');
                 }
                 if (isNaN(fraudRate) || fraudRate < 0.001 || fraudRate > 1) {
                     throw new Error('Fraud rate must be 0.1-100%');
@@ -1133,14 +1133,14 @@
                 const data = await response.json();
                 
                 showCSVPreview(data.csv_preview);
-                downloadCSV(data.csv_content, `fraud_detection_${numSamples}_${Math.round(fraudRate*100)}pct.csv`);
+                downloadCSV(data.csv_content, `fraud_detection_${data.total_rows}_${data.fraud_count}_fraud.csv`);
                 
                 const resultDiv = document.getElementById('generateResult');
                 resultDiv.innerHTML = `
                     <div class="result-success">
                         <div class="result-header">CSV Generated Successfully</div>
                         <div class="result-details">
-                            Generated ${numSamples} transactions with ${Math.round(fraudRate*100)}% fraud rate.<br>
+                            Generated ${data.total_rows} transactions, ${data.fraud_count} of them fraud (${(100 * data.fraud_count / data.total_rows).toFixed(1)}%).<br>
                             File downloaded automatically.
                         </div>
                     </div>

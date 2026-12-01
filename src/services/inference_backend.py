@@ -55,9 +55,10 @@ class OnnxBackend:
         self.feature_names = feature_names
 
     def predict_proba(self, features_df: pd.DataFrame) -> np.ndarray:
-        inputs = {
-            name: features_df[[name]].to_numpy(dtype=np.float32)
-            for name in self.feature_names
-        }
+        # One conversion to a float32 array, then a cheap column view per
+        # input. Slicing the DataFrame once per feature (29 pandas selections
+        # per call) used to cost more than the inference itself.
+        values = features_df[self.feature_names].to_numpy(dtype=np.float32)
+        inputs = {name: values[:, i : i + 1] for i, name in enumerate(self.feature_names)}
         _, probabilities = self._session.run(None, inputs)
         return np.asarray(probabilities)[:, 1]

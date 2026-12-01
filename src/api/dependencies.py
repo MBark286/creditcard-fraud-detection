@@ -17,13 +17,16 @@ class ModelState:
         self.backend: InferenceBackend | None = None
         self.backend_name: str | None = None  # "onnx" or "pickle", whichever actually loaded
         self.feature_names: list | None = None
-        self.threshold: float = settings.DEFAULT_THRESHOLD
+        # Set from metrics.json by load_artifacts; there is no fallback
+        # value, because a threshold not chosen for this model would make
+        # every decision meaningless.
+        self.threshold: float | None = None
         self.metrics: dict = {}
         self._loaded: bool = False
 
     @property
     def is_loaded(self) -> bool:
-        return self._loaded and self.backend is not None
+        return self._loaded and self.backend is not None and self.threshold is not None
 
     def load_artifacts(self, artifacts_dir: str | None = None):
         """
@@ -52,9 +55,9 @@ class ModelState:
 
             with open(metrics_path) as f:
                 self.metrics = json.load(f)
-                self.threshold = self.metrics.get("threshold", settings.DEFAULT_THRESHOLD)
+                self.threshold = float(self.metrics["threshold"])
             logger.info(f"Threshold loaded: {self.threshold:.4f}")
-        except FileNotFoundError as e:
+        except (FileNotFoundError, KeyError) as e:
             logger.error(f"Failed to load artifacts: {e}")
             raise
 

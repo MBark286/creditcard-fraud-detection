@@ -57,8 +57,10 @@ def test_reliability_diagram_detects_overconfidence():
     y_true = rng.binomial(1, true_p)
     overconfident_proba = np.clip(true_p * 2, 0, 1)  # systematically inflated
 
+    # floor matched to this synthetic data's range (0-1, not fraud-rare),
+    # so the bins actually spread over it.
     mean_predicted, observed_rate, bin_counts = reliability_diagram_data(
-        y_true, overconfident_proba, n_bins=10
+        y_true, overconfident_proba, n_bins=10, floor=1e-2
     )
 
     well_populated = bin_counts >= 100

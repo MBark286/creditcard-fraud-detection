@@ -1,89 +1,118 @@
 """
 Optional hyperparameter search for the training pipeline.
 
-Opt-in via `scripts/train_pipeline.py --tune` — the default training run
-uses the hand-picked hyperparameters in training_config.py instead. This
-is a bounded, laptop-feasible RandomizedSearchCV, not an exhaustive grid.
+Opt-in via `scripts/train_pipeline.py --tune`; the default training run
+uses the values in training_config.py, which were found by this search.
+It is a bounded random search (a laptop-feasible number of candidates),
+not an exhaustive grid.
 """
 
+import json
+from pathlib import Path
+
+import numpy as np
 import xgboost as xgb
 from imblearn.over_sampling import SMOTE
-from imblearn.pipeline import Pipeline
-from sklearn.model_selection import RandomizedSearchCV, StratifiedKFold
+from sklearn.metrics import average_precision_score
+from sklearn.model_selection import ParameterSampler, StratifiedKFold, train_test_split
 
 from src.core import logger
-from src.models.training_config import N_ESTIMATORS_CEILING
+from src.models.training_config import PRODUCTION_MODEL_PARAMS
 
 PARAM_DISTRIBUTIONS: dict[str, list[int] | list[float]] = {
-    "clf__max_depth": [3, 4, 5, 6, 7],
-    "clf__learning_rate": [0.01, 0.03, 0.05, 0.1, 0.2],
+    "max_depth": [3, 4, 5, 6, 7],
+    "learning_rate": [0.01, 0.03, 0.05, 0.1, 0.2],
 }
 
+N_FOLDS = 3
+# Share of each fold's training part held back for early stopping.
+EARLY_STOPPING_FRACTION = 0.125
 
-def tune_hyperparameters(X_train, y_train, random_state: int, n_iter: int = 15) -> dict:
+
+def cross_validate_candidate(X, y, params: dict, random_state: int) -> dict:
     """
-    Search for max_depth/learning_rate, scored on PR-AUC (average_precision)
-    — consistent with why the default config uses eval_metric="aucpr"
-    rather than plain AUC (see training_config.py): with ~0.17% fraud,
-    PR-AUC is far more sensitive to minority-class performance.
+    Score one hyperparameter candidate with stratified k-fold CV, training
+    each fold exactly the way the production model is trained.
 
-    n_estimators is deliberately NOT searched here. Early stopping isn't
-    applied during this CV search (XGBoost's sklearn API needs a per-fold
-    eval_set for that, which cross-validation doesn't cleanly provide), so
-    every candidate here trains its full n_estimators regardless of
-    overfitting — a different regime than the final model, which stops
-    early (e.g. at 60 rounds out of a 300 ceiling with the hand-picked
-    defaults). A learning_rate that looks good run to completion under CV
-    can behave very differently once early stopping cuts it short in real
-    training — searching n_estimators here would tune a parameter under
-    a regime the final model never actually uses. n_estimators is instead
-    fixed at TrainingConfig's ceiling (N_ESTIMATORS_CEILING) and left
-    untouched — early stopping decides the real count exactly as it does
-    for the hand-picked defaults.
+    For every fold, the training part is split again: SMOTE oversamples one
+    piece, and early stopping watches the other (real, never resampled)
+    piece. So each candidate stops at its own tree count, as the final
+    model does, and the fold's held-out part is never seen by SMOTE, by
+    early stopping or by the fit. Scored on PR-AUC (average precision), the
+    metric the production model's early stopping also watches.
+    """
+    model_params = {**PRODUCTION_MODEL_PARAMS, **params, "random_state": random_state}
+    folds = StratifiedKFold(n_splits=N_FOLDS, shuffle=True, random_state=random_state)
+    scores: list[float] = []
+    trees: list[int] = []
+    for fit_idx, held_out_idx in folds.split(X, y):
+        X_fit, X_stop, y_fit, y_stop = train_test_split(
+            X[fit_idx], y[fit_idx],
+            test_size=EARLY_STOPPING_FRACTION, stratify=y[fit_idx], random_state=random_state,
+        )
+        X_res, y_res = SMOTE(random_state=random_state).fit_resample(X_fit, y_fit)
+        model = xgb.XGBClassifier(**model_params)
+        model.fit(X_res, y_res, eval_set=[(X_stop, y_stop)], verbose=False)
+        proba = model.predict_proba(X[held_out_idx])[:, 1]
+        scores.append(float(average_precision_score(y[held_out_idx], proba)))
+        trees.append(int(model.best_iteration) + 1)
+    return {
+        **params,
+        "pr_auc_mean": float(np.mean(scores)),
+        "pr_auc_std": float(np.std(scores)),
+        "pr_auc_per_fold": scores,
+        "trees_per_fold": trees,
+    }
 
-    SMOTE lives *inside* the cross-validated pipeline (not applied to
-    X_train/y_train beforehand), so each fold's held-out portion is scored
-    on real, non-resampled data — the same leakage concern that rules out
-    applying SMOTE before the train/val/test split in the main pipeline.
+
+def tune_hyperparameters(
+    X_train,
+    y_train,
+    random_state: int,
+    n_iter: int = 15,
+    results_path: Path | None = None,
+) -> dict:
+    """
+    Random search over max_depth/learning_rate on the training split only.
+
+    n_estimators is not searched: early stopping picks the tree count for
+    every candidate, under the same ceiling the production model uses.
 
     Args:
         X_train: Scaled training features (post scaler.fit_transform, pre-SMOTE)
         y_train: Training labels
-        random_state: Seed for the search, SMOTE, and the CV folds
+        random_state: Seed for the candidate sampling, the folds and SMOTE
         n_iter: Number of random hyperparameter combinations to try
+        results_path: If given, every candidate's CV scores are written
+            there as JSON, best first
 
     Returns:
         Dict with just the searched params (max_depth, learning_rate),
-        meant to be merged into TrainingConfig.model_params. n_estimators,
-        early_stopping_rounds, eval_metric, random_state, and verbosity
-        are left untouched — they aren't tuned here.
+        meant to be merged into TrainingConfig.model_params.
     """
-    pipeline = Pipeline([
-        ("smote", SMOTE(random_state=random_state)),
-        (
-            "clf",
-            xgb.XGBClassifier(
-                n_estimators=N_ESTIMATORS_CEILING,
-                random_state=random_state,
-                verbosity=0,
-            ),
-        ),
-    ])
-
-    search = RandomizedSearchCV(
-        pipeline,
-        param_distributions=PARAM_DISTRIBUTIONS,
-        n_iter=n_iter,
-        scoring="average_precision",
-        cv=StratifiedKFold(n_splits=3, shuffle=True, random_state=random_state),
-        random_state=random_state,
-        n_jobs=-1,
+    X = np.asarray(X_train)
+    y = np.asarray(y_train)
+    candidates = list(
+        ParameterSampler(PARAM_DISTRIBUTIONS, n_iter=n_iter, random_state=random_state)
     )
 
-    logger.info(f"Running hyperparameter search ({n_iter} candidates x 3-fold CV)...")
-    search.fit(X_train, y_train)
+    logger.info(
+        f"Running hyperparameter search ({len(candidates)} candidates x {N_FOLDS}-fold CV)..."
+    )
+    results = []
+    for i, params in enumerate(candidates, start=1):
+        result = cross_validate_candidate(X, y, params, random_state)
+        logger.info(
+            f"[{i}/{len(candidates)}] {params}: PR-AUC {result['pr_auc_mean']:.4f} "
+            f"+/- {result['pr_auc_std']:.4f}, trees {result['trees_per_fold']}"
+        )
+        results.append(result)
 
-    best_params = {k.removeprefix("clf__"): v for k, v in search.best_params_.items()}
-    logger.success(f"Best params: {best_params} (mean PR-AUC={search.best_score_:.4f})")
+    results.sort(key=lambda r: r["pr_auc_mean"], reverse=True)
+    if results_path is not None:
+        with open(results_path, "w") as f:
+            json.dump(results, f, indent=2)
 
+    best_params = {key: results[0][key] for key in PARAM_DISTRIBUTIONS}
+    logger.success(f"Best params: {best_params} (mean PR-AUC={results[0]['pr_auc_mean']:.4f})")
     return best_params

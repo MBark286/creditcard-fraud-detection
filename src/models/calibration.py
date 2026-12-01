@@ -12,7 +12,7 @@ import numpy as np
 
 
 def reliability_diagram_data(
-    y_true: np.ndarray, y_proba: np.ndarray, n_bins: int = 10
+    y_true: np.ndarray, y_proba: np.ndarray, n_bins: int = 10, floor: float = 1e-6
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Bin predictions on a LOG scale of predicted probability (not
@@ -21,44 +21,43 @@ def reliability_diagram_data(
 
     Neither of the two usual choices works here: with ~0.17% fraud,
     equal-width bins over [0, 1] dump nearly everything into the first
-    bin, and equal-COUNT quantile bins fare no better — with fraud this
+    bin, and equal-COUNT quantile bins fare no better - with fraud this
     rare, even the top 10%-by-count bin is still overwhelmingly confident
     true negatives, so the tiny high-probability tail where fraud
     actually lives gets buried inside it either way. Log-spaced bins by
     VALUE give that tail the resolution it needs regardless of how few
     rows fall there.
 
-    A well-calibrated model has mean predicted probability ≈ observed
-    rate in every bin (points near the diagonal). A model whose
-    confidence is inflated by training on synthetically balanced data
-    (see SMOTE vs scale_pos_weight in the README) shows its highest bin
-    sitting below the diagonal — it claims more confidence than the
-    observed outcomes in that bin support.
+    The bin edges are fixed (from `floor` to 1.0), not derived from each
+    model's own smallest prediction. With data-dependent edges, two models
+    get different bins, and a model whose predictions never get very close
+    to 0 ends up with its top bin stretched over most of [0, 1], which makes
+    it look as if it never gets confident even when it does.
+
+    A well-calibrated model has mean predicted probability close to the
+    observed rate in every bin (points near the diagonal).
 
     Args:
         y_true: True binary labels
         y_proba: Predicted probability of the positive class
-        n_bins: Total number of bins, including one reserved for exact
-            zeros (common with float32 underflow on very confident
-            negatives) — the remaining n_bins - 1 are log-spaced between
-            the smallest positive probability observed and 1.0.
+        n_bins: Total number of bins: one for everything below `floor`
+            (including exact zeros from float32 underflow) plus
+            n_bins - 1 log-spaced bins between `floor` and 1.0.
+        floor: Lower edge of the log-spaced bins, shared by every model
+            compared on the same diagram.
 
     Returns:
-        (mean_predicted, observed_rate, bin_counts) — one entry per
+        (mean_predicted, observed_rate, bin_counts) - one entry per
         non-empty bin.
     """
     y_true = np.asarray(y_true)
     y_proba = np.asarray(y_proba, dtype=np.float64)
 
-    positive = y_proba[y_proba > 0]
-    floor = positive.min() if len(positive) > 0 else 1e-10
-
     log_edges = np.geomspace(floor, 1.0, n_bins)
     edges = np.concatenate([[0.0], log_edges])
-    # digitize against the interior edges; only values strictly BELOW
-    # `floor` (i.e. exact zeros) fall into bin 0 — np.digitize's default
-    # right=False places a value exactly equal to `floor` into bin 1, the
-    # first real log-spaced bin, not bin 0.
+    # digitize against the interior edges: values strictly below `floor`
+    # fall into bin 0; np.digitize's default right=False places a value
+    # exactly equal to `floor` into bin 1, the first log-spaced bin.
     bin_ids = np.digitize(y_proba, edges[1:-1])
 
     mean_predicted, observed_rate, bin_counts = [], [], []

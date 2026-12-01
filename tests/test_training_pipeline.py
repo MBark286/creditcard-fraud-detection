@@ -26,7 +26,7 @@ from src.models.features import create_features_pipeline
 from src.models.onnx_export import export_onnx
 from src.models.preprocessor import load_and_split_data
 from src.models.trainer import train_model
-from src.models.training_config import Config
+from src.models.training_config import N_ESTIMATORS_CEILING, Config
 from src.models.tuning import PARAM_DISTRIBUTIONS, tune_hyperparameters
 from src.services.synthetic import SmartSyntheticGenerator
 
@@ -366,17 +366,46 @@ def test_full_pipeline_runs_end_to_end_on_synthetic_data(tmp_path, synthetic_csv
     assert metrics["roc_auc"] > 0.8
 
 
-def test_tune_hyperparameters_returns_a_valid_choice_from_the_search_space(synthetic_csv):
+def test_tune_hyperparameters_returns_a_valid_choice_from_the_search_space(
+    tmp_path, synthetic_csv
+):
     X_train, _, _, y_train, _, _ = load_and_split_data(str(synthetic_csv))
     scaler = create_features_pipeline()
     X_train_s = scaler.fit_transform(X_train)
+    results_path = tmp_path / "tuning_results.json"
 
     # n_iter kept small so this test runs in a couple seconds, not minutes.
-    best = tune_hyperparameters(X_train_s, y_train, random_state=42, n_iter=3)
+    best = tune_hyperparameters(
+        X_train_s, y_train, random_state=42, n_iter=3, results_path=results_path
+    )
 
     assert set(best) == {"max_depth", "learning_rate"}
-    assert best["max_depth"] in PARAM_DISTRIBUTIONS["clf__max_depth"]
-    assert best["learning_rate"] in PARAM_DISTRIBUTIONS["clf__learning_rate"]
+    assert best["max_depth"] in PARAM_DISTRIBUTIONS["max_depth"]
+    assert best["learning_rate"] in PARAM_DISTRIBUTIONS["learning_rate"]
+
+    results = json.loads(results_path.read_text())
+    assert len(results) == 3
+    assert {k: results[0][k] for k in best} == best
+    assert results[0]["pr_auc_mean"] == max(r["pr_auc_mean"] for r in results)
+    # Early stopping, not the ceiling, has to decide each fold's tree count,
+    # or the search would tune under a different regime than production.
+    for r in results:
+        assert all(n < N_ESTIMATORS_CEILING for n in r["trees_per_fold"])
+
+
+def test_load_and_split_data_drops_duplicate_transactions(tmp_path, synthetic_csv):
+    df = pd.read_csv(synthetic_csv)
+    # Same inputs and label as existing rows, only Time differs: the model
+    # cannot tell them apart, so they must not land on both sides of a split.
+    copies = df.head(50).assign(Time=df["Time"].max() + 1)
+    with_copies = tmp_path / "with_copies.csv"
+    pd.concat([df, copies]).to_csv(with_copies, index=False)
+
+    splits = load_and_split_data(str(with_copies))
+    X_train, X_val, X_test = splits[0], splits[1], splits[2]
+
+    assert len(X_train) + len(X_val) + len(X_test) == len(df)
+    assert not pd.concat([X_train, X_val, X_test]).duplicated().any()
 
 
 def test_export_onnx_produces_a_graph_matching_the_pickle_model(tmp_path, synthetic_csv):

@@ -19,7 +19,7 @@ tests
 # Large/third-party dataset — never needed at serving time
 artifacts/creditcard.csv
 artifacts/archive.zip
-artifacts/training.log
+artifacts/fraud_detection.log
 
 # Misc
 .DS_Store

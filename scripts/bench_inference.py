@@ -7,7 +7,6 @@ Usage:
 """
 import json
 import platform
-import resource
 import sys
 import time
 from pathlib import Path
@@ -25,15 +24,6 @@ ARTIFACTS_DIR = Path(__file__).resolve().parent.parent / "artifacts"
 N_SINGLE_ITERATIONS = 1000
 N_BATCH_ROWS = 1000
 N_WARMUP = 20
-
-
-def resident_memory_mb() -> float:
-    """
-    Peak resident set size for this process so far. ru_maxrss is bytes on
-    macOS but KB on Linux — normalize to MB either way.
-    """
-    raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return raw / (1024 * 1024) if sys.platform == "darwin" else raw / 1024
 
 
 def make_sample_df(feature_names: list[str], n: int, seed: int = 0) -> pd.DataFrame:
@@ -58,7 +48,7 @@ def time_batch_prediction(backend, batch_df: pd.DataFrame) -> float:
     return (time.perf_counter() - start) * 1000
 
 
-def time_cold_start_pickle() -> float:
+def time_load_pickle() -> float:
     start = time.perf_counter()
     scaler = joblib.load(ARTIFACTS_DIR / "scaler.pkl")
     model = joblib.load(ARTIFACTS_DIR / "model_data.pkl")
@@ -66,7 +56,7 @@ def time_cold_start_pickle() -> float:
     return (time.perf_counter() - start) * 1000
 
 
-def time_cold_start_onnx() -> float:
+def time_load_onnx() -> float:
     start = time.perf_counter()
     session = ort.InferenceSession(str(ARTIFACTS_DIR / "model.onnx"))
     OnnxBackend(session, [])
@@ -103,12 +93,12 @@ def main() -> None:
         batch_ms = time_batch_prediction(backend, batch_df)
         results[name] = {"p50_ms": p50, "p99_ms": p99, "batch_ms": batch_ms}
 
-    results["pickle"]["cold_start_ms"] = time_cold_start_pickle()
-    results["onnx"]["cold_start_ms"] = time_cold_start_onnx()
-    # Cumulative — both backends are already loaded by this point, so this
-    # reflects the process's total footprint, not either backend alone.
-    results["pickle"]["resident_mb"] = resident_memory_mb()
-    results["onnx"]["resident_mb"] = resident_memory_mb()
+    # Re-loading the artifacts in this already-warm process: libraries are
+    # imported and files are in the OS cache, so this is not a cold start.
+    # Memory is not reported: both backends share one process, so a single
+    # resident-memory reading cannot be attributed to either of them.
+    results["pickle"]["load_ms"] = time_load_pickle()
+    results["onnx"]["load_ms"] = time_load_onnx()
 
     print(f"\nMachine: {platform.platform()} / {platform.processor()}")
     print(f"Python: {platform.python_version()}")
@@ -118,8 +108,7 @@ def main() -> None:
         ("Single p50 (ms)", "p50_ms", ".4f"),
         ("Single p99 (ms)", "p99_ms", ".4f"),
         ("Batch 1000 rows (ms)", "batch_ms", ".4f"),
-        ("Cold start (ms)", "cold_start_ms", ".4f"),
-        ("Resident memory (MB)", "resident_mb", ".1f"),
+        ("Artifact load, warm (ms)", "load_ms", ".4f"),
     ]
     header = f"{'Metric':<28} {'pickle':>12} {'onnx':>12}"
     print(header)

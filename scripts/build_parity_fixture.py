@@ -14,6 +14,11 @@ a fraction of a percent of the test split), which is exactly how the
 fixture this replaces ended up measuring a parity number that could not
 fail: it excluded the only rows where the two backends actually disagree.
 
+It also includes every fraud row and every row either backend scores near
+or above the decision threshold. Without them, a uniform sample has almost
+no rows close to the threshold, so the decision-agreement test could not
+fail either: every row would be a confident "legitimate" on both backends.
+
 Usage:
     poetry run python scripts/build_parity_fixture.py --data artifacts/creditcard.csv
 """
@@ -38,6 +43,9 @@ N_UNIFORM_SAMPLE = 500
 # prompted this script found meaningful (1e-4), so the fixture keeps some
 # margin of moderately-divergent rows around the ones that actually matter.
 DIVERGENCE_FLOOR = 1e-5
+# Rows either backend scores at or above this share of the threshold are
+# included: the region where a small divergence could flip a decision.
+NEAR_THRESHOLD_RATIO = 0.5
 
 
 def main() -> None:
@@ -59,6 +67,8 @@ def main() -> None:
         feature_names = json.load(f)
 
     session = ort.InferenceSession(str(artifacts_dir / "model.onnx"))
+    with open(artifacts_dir / "model_meta.json") as f:
+        threshold = json.load(f)["threshold"]
 
     pickle_backend = PickleBackend(scaler, model, feature_names)
     onnx_backend = OnnxBackend(session, feature_names)
@@ -74,18 +84,37 @@ def main() -> None:
     n = len(X_test)
     uniform_idx = rng.choice(n, size=min(N_UNIFORM_SAMPLE, n), replace=False)
     divergent_idx = np.where(diff > DIVERGENCE_FLOOR)[0]
+    near_threshold_idx = np.where(
+        np.maximum(pickle_proba, onnx_proba) >= threshold * NEAR_THRESHOLD_RATIO
+    )[0]
+    fraud_idx = np.where(y_test.to_numpy() == 1)[0]
+    disagreements = int(((pickle_proba >= threshold) != (onnx_proba >= threshold)).sum())
+    closest = np.argmin(np.abs(pickle_proba - threshold) - diff)
 
     print(f"Test split: {n} rows, {int(y_test.sum())} fraud")
     print(f"Uniform sample: {len(uniform_idx)} rows")
     print(f"Divergent rows (|p_pickle - p_onnx| > {DIVERGENCE_FLOOR:.0e}): {len(divergent_idx)}")
+    print(f"Rows scored >= {NEAR_THRESHOLD_RATIO} x threshold: {len(near_threshold_idx)}")
+    print(f"Fraud rows: {len(fraud_idx)}")
     print(f"Max divergence on the full test split: {diff.max():.6f}")
+    print(f"Decision disagreements at threshold {threshold:.4f}: {disagreements}")
+    print(
+        f"Smallest margin (distance to threshold minus divergence): "
+        f"{np.abs(pickle_proba - threshold)[closest] - diff[closest]:.6f} "
+        f"(p_pickle={pickle_proba[closest]:.6f}, divergence={diff[closest]:.6f})"
+    )
 
-    combined_idx = np.sort(np.union1d(uniform_idx, divergent_idx))
+    combined_idx = np.unique(
+        np.concatenate([uniform_idx, divergent_idx, near_threshold_idx, fraud_idx])
+    )
     print(f"Combined fixture size (deduplicated): {len(combined_idx)} rows")
 
-    X_fixture = X_test.iloc[combined_idx].reset_index(drop=True)
+    # The fixture stores X as float32, so the reference probabilities are
+    # computed on those exact float32 values: the regression test re-runs
+    # the pickle backend on the stored X and must get the same numbers.
+    X_fixture = X_test.iloc[combined_idx].reset_index(drop=True).astype(np.float32)
     y_fixture = y_test.to_numpy()[combined_idx]
-    reference_proba = pickle_proba[combined_idx]
+    reference_proba = pickle_backend.predict_proba(X_fixture)
     is_divergent_inclusion = np.isin(combined_idx, divergent_idx)
 
     output_path = Path(args.output)

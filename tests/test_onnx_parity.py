@@ -7,8 +7,9 @@ scripts/build_parity_fixture.py from the real test split
 (tests/fixtures/test_split_sample.npz, committed - no need for the 150MB
 Kaggle CSV in CI): a uniform random sample of that split, plus every row
 where the two backends' probabilities actually diverge past a small
-floor, so the fixture can't accidentally avoid the only rows that would
-fail this test. The fixture also stores reference probabilities from the
+floor, every fraud row, and every row scored near or above the threshold,
+so the fixture can't accidentally avoid the only rows that would fail
+these tests. The fixture also stores reference probabilities from the
 pickle backend at the time it was built, so this doubles as a regression
 test against a silent behavior change in xgboost/scikit-learn on an
 upgrade - not just pickle-vs-onnx agreement.
@@ -31,22 +32,12 @@ ARTIFACTS_DIR = Path(__file__).parent.parent / "artifacts"
 # graph alike), so this is not a float32-vs-float64 rounding gap - the
 # divergence comes from the converted tree graph taking a different
 # branch than the original model on a small number of rows, see the
-# README's "Model artifact & runtime parity" section. Set from the
-# measured worst case on the real held-out test split (max 0.078657,
-# see scripts/build_parity_fixture.py's output), not an assumed noise
-# floor, with headroom above it. No row in the fixture, or anywhere in
-# the full test split, comes within an order of magnitude of flipping a
-# decision at the real threshold (~0.998) - see
-# test_onnx_and_pickle_agree_on_every_decision below, the assertion that
-# actually matters for what a user of the API experiences.
-PROBABILITY_ATOL = 0.08
-
-# Recorded when the fixture was last built - not itself a pass/fail gate,
-# but a growth alarm: if a retrain or a library upgrade pushes the real
-# divergence meaningfully past this, re-run
-# scripts/build_parity_fixture.py and update this constant, rather than
-# silently absorbing a bigger gap into PROBABILITY_ATOL above.
-REFERENCE_MAX_DIVERGENCE = 0.078657
+# README's "Model artifact & runtime parity" section. Set with headroom
+# above the measured worst case on the real held-out test split (printed
+# by scripts/build_parity_fixture.py). Probabilities may differ; what a
+# user experiences is the decision, which
+# test_onnx_and_pickle_agree_on_every_decision checks.
+PROBABILITY_ATOL = 1e-3
 
 
 @pytest.fixture(scope="module")
@@ -125,12 +116,6 @@ def test_onnx_matches_pickle_within_tolerance(fixture_data, pickle_backend, onnx
         f"ONNX and pickle predictions diverge by {max_diff:.2e}, over the "
         f"{PROBABILITY_ATOL:.0e} tolerance - investigate the conversion, not the test."
     )
-    assert max_diff < REFERENCE_MAX_DIVERGENCE * 1.5, (
-        f"max divergence {max_diff:.2e} is more than 50% above the last recorded "
-        f"reference ({REFERENCE_MAX_DIVERGENCE:.2e}) - re-run "
-        f"scripts/build_parity_fixture.py and update REFERENCE_MAX_DIVERGENCE if this "
-        f"is expected (e.g. after a retrain)."
-    )
 
 
 def test_onnx_and_pickle_agree_on_every_decision(
@@ -143,8 +128,13 @@ def test_onnx_and_pickle_agree_on_every_decision(
     100% of the time. The threshold comes from model_meta.json, never
     hardcoded here or in the service — see src/models/onnx_export.py.
     """
-    X, _, _, _ = fixture_data
+    X, y, _, _ = fixture_data
     threshold = model_meta["threshold"]
+
+    # Precondition: without rows on both sides of the threshold, the check
+    # below would pass no matter what the backends did.
+    assert y.sum() > 0
+    assert (pickle_backend.predict_proba(X) >= threshold).sum() > 0
 
     pickle_decisions = pickle_backend.predict_proba(X) >= threshold
     onnx_decisions = onnx_backend.predict_proba(X) >= threshold
