@@ -13,16 +13,20 @@ class FraudPredictor:
     """Handles fraud prediction inference logic."""
 
     @staticmethod
-    def parse_features(features_str: str) -> np.ndarray:
-        """Parse features from string format."""
+    def parse_features(features_str: str, n_features: int) -> np.ndarray:
+        """
+        Parse a space/comma-separated feature string into a (1, n_features)
+        array. n_features comes from the loaded model's feature list, so the
+        expected count cannot drift from what the model was trained on.
+        """
         features_str = features_str.replace(",", " ")
         # float() silently accepts "nan"/"inf"/"-inf" (and anything that
         # overflows to infinity) without raising, so a NaN/Inf token here
         # would otherwise reach the model as if it were valid data.
         features = [float(x.strip()) for x in features_str.split() if x.strip()]
 
-        if len(features) != settings.N_FEATURES:
-            raise ValueError(f"Expected {settings.N_FEATURES} features, got {len(features)}")
+        if len(features) != n_features:
+            raise ValueError(f"Expected {n_features} features, got {len(features)}")
 
         if not all(np.isfinite(f) for f in features):
             raise ValueError("Features must all be finite numbers (no NaN/Infinity)")
@@ -84,6 +88,9 @@ class FraudPredictor:
         Returns:
             List of per-row result dicts: row, probability, prediction, risk_level
         """
+        if df.empty:
+            raise ValueError("CSV contains no data rows")
+
         missing = [c for c in backend.feature_names if c not in df.columns]
         if missing:
             raise ValueError(f"Missing required columns: {missing}")

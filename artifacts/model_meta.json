@@ -1,7 +1,7 @@
 {
-  "onnx_sha256": "95187ad4561d13cfa303287bf5102b8b6448f1f0f20c7fdb62d674cdbb73d1ed",
-  "trained_at": "2026-09-13T20:41:01.918490+00:00",
-  "threshold": 0.9978662133216858,
+  "onnx_sha256": "66485db923ac71ca08beb3400f0e5a36719bb34b07c4b51822e6dedbd6807d03",
+  "trained_at": "2026-12-01T19:03:46.478084+00:00",
+  "threshold": 0.9765523076057434,
   "feature_names": [
     "V1",
     "V2",

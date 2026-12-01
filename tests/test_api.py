@@ -35,15 +35,15 @@ def test_health_reports_model_loaded(client):
     assert response.status_code == 200
     body = response.json()
     assert body["model_loaded"] is True
-    assert body["scaler_loaded"] is True
     assert body["inference_backend"] == "onnx"
 
     import json
 
     from src.core import settings
     with open(settings.ARTIFACTS_DIR / "metrics.json") as f:
-        expected_threshold = json.load(f)["threshold"]
-    assert body["threshold"] == pytest.approx(expected_threshold)
+        metrics = json.load(f)
+    assert body["threshold"] == pytest.approx(metrics["threshold"])
+    assert body["pr_auc"] == pytest.approx(metrics["pr_auc"])
 
 
 def test_predict_single_valid_input(client):
@@ -63,7 +63,7 @@ def test_predict_single_uses_the_correct_feature_order(client):
     serving changes the result instead of being invisible. Reference
     probability computed directly against the committed artifacts
     (artifacts/model.onnx + artifacts/feature_names.json in their real,
-    correct order) at 2026-09-17.
+    correct order) at 2026-12-01, after the duplicate-removal retrain.
     """
     values = [round(i * 0.37 - 5.0, 4) for i in range(29)]
     features_str = " ".join(str(v) for v in values)
@@ -72,7 +72,7 @@ def test_predict_single_uses_the_correct_feature_order(client):
     assert response.status_code == 200
     body = response.json()
 
-    assert body["probability"] == pytest.approx(2.5033950806e-06, abs=1e-9)
+    assert body["probability"] == pytest.approx(5.1856040954589844e-05, abs=1e-9)
 
 
 def test_model_state_feature_names_match_artifact_order(client):  # noqa: ARG001
@@ -271,3 +271,51 @@ def test_load_artifacts_uses_pickle_when_explicitly_configured(monkeypatch):
 
     assert state.is_loaded
     assert state.backend_name == "pickle"
+
+
+def test_predict_single_rejects_oversized_features_string(client):
+    # Rejected by the schema before any parsing, so one huge request can't
+    # exhaust the demo instance's memory.
+    response = client.post("/api/predict/single", json={"features": "1 " * 5_000})
+    assert response.status_code == 422
+
+
+def test_generate_csv_ceiling_matches_the_batch_row_cap(client):
+    from src.api.schemas import MAX_BATCH_ROWS
+
+    too_many = client.post(
+        "/api/generate/csv", json={"n_samples": MAX_BATCH_ROWS + 1, "fraud_rate": 0.1}
+    )
+    assert too_many.status_code == 422
+
+
+def test_generate_csv_rounds_the_fraud_count_and_previews_ten_rows(client):
+    # 100 * 0.29 is 28.999... in floating point; truncating would report 28.
+    body = client.post("/api/generate/csv", json={"n_samples": 100, "fraud_rate": 0.29}).json()
+    assert body["fraud_count"] == 29
+    assert body["normal_count"] == 71
+    assert len(body["csv_preview"].strip().splitlines()) == 11  # header + 10 rows
+
+
+@pytest.mark.parametrize("backend_name", ["onnx", "pickle"])
+def test_predict_batch_rejects_header_only_csv_on_both_backends(monkeypatch, backend_name):
+    from src.api.dependencies import ModelState
+    from src.core import settings
+
+    monkeypatch.setattr(settings, "INFERENCE_BACKEND", backend_name)
+    state = ModelState()
+    state.load_artifacts()
+    assert state.backend_name == backend_name
+
+    app.dependency_overrides[get_model_state] = lambda: state
+    try:
+        with TestClient(app) as c:
+            header = ",".join([f"V{i}" for i in range(1, 29)] + ["Amount"]) + "\n"
+            response = c.post(
+                "/api/predict/batch", files={"file": ("empty.csv", header, "text/csv")}
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "CSV contains no data rows"

@@ -2,7 +2,7 @@
 API route handlers.
 """
 
-from io import BytesIO, StringIO
+from io import BytesIO
 
 import pandas as pd
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -13,6 +13,7 @@ from src.services import FraudPredictor, SmartSyntheticGenerator
 
 from .dependencies import ModelState, get_model_state
 from .schemas import (
+    MAX_BATCH_ROWS,
     BatchPredictionResponse,
     BatchResult,
     GenerateRequest,
@@ -29,9 +30,9 @@ router = APIRouter()
 # row cap (or vice versa) still lets an adversarial or just-large upload
 # through. Sized to keep peak memory for a batch request in the tens of
 # megabytes, comfortable headroom under a 512MB instance even with a
-# second request in flight - see the README's note on this endpoint.
+# second request in flight. MAX_BATCH_ROWS lives in schemas.py because the
+# CSV generator's ceiling uses it too.
 MAX_BATCH_BYTES = 15 * 1024 * 1024
-MAX_BATCH_ROWS = 20_000
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -40,12 +41,12 @@ async def health_check(state: ModelState = Depends(get_model_state)):
     return HealthResponse(
         status="healthy" if state.is_loaded else "degraded",
         model_loaded=state.backend is not None,
-        scaler_loaded=state.backend is not None,
         inference_backend=state.backend_name,
         threshold=state.threshold if state.is_loaded else None,
         medium_risk_ratio=settings.MEDIUM_RISK_RATIO,
         precision=state.metrics.get("precision"),
         recall=state.metrics.get("recall"),
+        pr_auc=state.metrics.get("pr_auc"),
         roc_auc=state.metrics.get("roc_auc"),
     )
 
@@ -62,17 +63,19 @@ def predict_single(request: PredictionRequest, state: ModelState = Depends(get_m
     """
     if not state.is_loaded:
         raise HTTPException(status_code=503, detail="Model not loaded")
-    assert state.backend is not None  # guaranteed by is_loaded
+    assert state.backend is not None and state.threshold is not None  # guaranteed by is_loaded
 
     try:
-        features_array = FraudPredictor.parse_features(request.features)
+        features_array = FraudPredictor.parse_features(
+            request.features, len(state.backend.feature_names)
+        )
         result = FraudPredictor.predict(features_array, state.backend, state.threshold)
         return PredictionResponse(**result)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         logger.exception("Prediction failed")
-        raise HTTPException(status_code=500, detail=f"Prediction error: {e}") from e
+        raise HTTPException(status_code=500, detail="Prediction failed") from e
 
 
 async def _read_capped(file: UploadFile, max_bytes: int) -> bytes:
@@ -121,7 +124,7 @@ async def predict_batch(
     """
     if not state.is_loaded:
         raise HTTPException(status_code=503, detail="Model not loaded")
-    assert state.backend is not None  # guaranteed by is_loaded
+    assert state.backend is not None and state.threshold is not None  # guaranteed by is_loaded
 
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="Please upload a .csv file")
@@ -156,7 +159,7 @@ async def predict_batch(
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         logger.exception("Batch prediction failed")
-        raise HTTPException(status_code=500, detail=f"Batch prediction error: {e}") from e
+        raise HTTPException(status_code=500, detail="Batch prediction failed") from e
 
 
 @router.post("/api/generate/csv", response_model=GenerateResponse)
@@ -164,7 +167,7 @@ def generate_csv(request: GenerateRequest):
     """
     Generate synthetic fraud dataset.
 
-    A plain (non-async) def: generating up to 100,000 rows (the
+    A plain (non-async) def: generating up to MAX_BATCH_ROWS rows (the
     GenerateRequest.n_samples ceiling) is CPU-bound numpy work with no
     awaiting, so it runs in the worker threadpool rather than blocking
     the event loop.
@@ -175,14 +178,10 @@ def generate_csv(request: GenerateRequest):
         generator = SmartSyntheticGenerator()
         df = generator.generate(n_samples=request.n_samples, fraud_rate=request.fraud_rate)
 
-        csv_buffer = StringIO()
-        df.to_csv(csv_buffer, index=False)
-        csv_content = csv_buffer.getvalue()
+        csv_content = df.to_csv(index=False)
+        csv_preview = df.head(10).to_csv(index=False)
 
-        lines = csv_content.split("\n")
-        csv_preview = "\n".join(lines[:11])
-
-        fraud_count = int(request.n_samples * request.fraud_rate)
+        fraud_count = SmartSyntheticGenerator.fraud_count(request.n_samples, request.fraud_rate)
         normal_count = request.n_samples - fraud_count
 
         return GenerateResponse(
@@ -198,4 +197,4 @@ def generate_csv(request: GenerateRequest):
         # client input error — log it and report 500, like the other
         # endpoints' catch-all branch does.
         logger.exception("Synthetic CSV generation failed")
-        raise HTTPException(status_code=500, detail=f"Generation error: {e}") from e
+        raise HTTPException(status_code=500, detail="CSV generation failed") from e

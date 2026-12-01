@@ -7,17 +7,17 @@ from src.services.predictor import FraudPredictor
 
 def test_parse_features_correct_count():
     features_str = " ".join(["0.1"] * 29)
-    arr = FraudPredictor.parse_features(features_str)
+    arr = FraudPredictor.parse_features(features_str, 29)
     assert arr.shape == (1, 29)
 
 
 def test_parse_features_wrong_count_raises():
     with pytest.raises(ValueError, match="Expected 29 features"):
-        FraudPredictor.parse_features("1 2 3")
+        FraudPredictor.parse_features("1 2 3", 29)
 
 
 def test_parse_features_handles_commas():
-    arr = FraudPredictor.parse_features(",".join(["1.0"] * 29))
+    arr = FraudPredictor.parse_features(",".join(["1.0"] * 29), 29)
     assert arr.shape == (1, 29)
     assert np.allclose(arr, 1.0)
 
@@ -26,7 +26,7 @@ def test_parse_features_handles_commas():
 def test_parse_features_rejects_non_finite_tokens(bad_token):
     features = ["0.1"] * 28 + [bad_token]
     with pytest.raises(ValueError, match="finite"):
-        FraudPredictor.parse_features(" ".join(features))
+        FraudPredictor.parse_features(" ".join(features), 29)
 
 
 @pytest.mark.parametrize(

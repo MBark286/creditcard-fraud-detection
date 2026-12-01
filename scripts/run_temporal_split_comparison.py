@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.core import settings
 from src.models.evaluator import bootstrap_confidence_intervals, find_optimal_threshold
 from src.models.features import create_features_pipeline
-from src.models.preprocessor import load_and_split_data
+from src.models.preprocessor import drop_duplicate_transactions, load_and_split_data
 from src.models.training_config import PRODUCTION_MODEL_PARAMS
 
 # Imported, not duplicated: same hyperparameters as production and the
@@ -130,7 +130,7 @@ def main() -> None:
     output_dir = Path(args.output)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    df = pd.read_csv(args.data)
+    df = drop_duplicate_transactions(pd.read_csv(args.data))
 
     random_parts = stratified_random_split(args.data)
     temporal_parts = temporal_split(df)

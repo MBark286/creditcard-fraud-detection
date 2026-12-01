@@ -48,12 +48,10 @@ def main() -> None:
         "--tune",
         action="store_true",
         help=(
-            "Search for XGBoost hyperparameters (RandomizedSearchCV, PR-AUC, "
-            "3-fold CV) instead of using the hand-picked defaults in "
-            "TrainingConfig. Slower, but tunes max_depth/learning_rate to "
-            "the actual data. n_estimators is not searched: it stays fixed "
-            "at N_ESTIMATORS_CEILING, and early stopping decides the real "
-            "tree count the same way it does for the hand-picked defaults."
+            "Search max_depth/learning_rate (random search, PR-AUC, 3-fold "
+            "CV on the training split, SMOTE and early stopping inside each "
+            "fold) instead of using the defaults in TrainingConfig. Writes "
+            "every candidate's scores to tuning_results.json."
         ),
     )
     args = parser.parse_args()
@@ -75,7 +73,10 @@ def main() -> None:
     X_test_scaled = scaler.transform(X_test)
 
     if args.tune:
-        best_params = tune_hyperparameters(X_train_scaled, y_train, settings.RANDOM_STATE)
+        best_params = tune_hyperparameters(
+            X_train_scaled, y_train, settings.RANDOM_STATE,
+            results_path=cfg.artifacts_dir / "tuning_results.json",
+        )
         cfg.model_params.update(best_params)
 
     # SMOTE only on the training split, after scaling, never on val/test/inference.
@@ -99,6 +100,12 @@ def main() -> None:
         model, X_test_trans, y_test, threshold, cfg.metrics_path, cfg.pr_curve_path
     )
 
+    # How many trees early stopping kept, so it is visible in the artifacts
+    # that the ceiling (N_ESTIMATORS_CEILING) did not decide it.
+    metrics["n_trees"] = int(model.best_iteration) + 1
+    with open(cfg.metrics_path, "w") as f:
+        json.dump(metrics, f, indent=2)
+
     export_onnx(scaler, model, feature_names, threshold, cfg.onnx_path, cfg.onnx_meta_path)
 
     print("Training complete.")
@@ -115,6 +122,7 @@ def main() -> None:
     print(f"  Threshold:     {metrics['threshold']:.4f}")
     print(f"  Precision:     {metrics['precision']:.4f}")
     print(f"  Recall:        {metrics['recall']:.4f}")
+    print(f"  Trees:         {metrics['n_trees']}")
 
 
 if __name__ == "__main__":

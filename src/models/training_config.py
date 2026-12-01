@@ -10,21 +10,21 @@ from pathlib import Path
 
 from src.core import settings
 
-# XGBoost is trained with early stopping, so this is a ceiling on how many
-# trees it's allowed to try, not a target — early stopping decides the
-# real count. src/models/tuning.py reuses this same ceiling for its search
-# (rather than searching n_estimators itself) so a tuned model stops early
-# under the same regime the hand-picked defaults do.
-N_ESTIMATORS_CEILING = 300
+# XGBoost is trained with early stopping on the validation split, so this
+# is only a safety ceiling: it is set far above the tree count early
+# stopping actually picks, so that early stopping, not this number, decides
+# when training ends. (An earlier ceiling of 300 was itself the binding
+# limit: training stopped at the cap with validation PR-AUC still rising.)
+# src/models/tuning.py trains every candidate under this same regime.
+N_ESTIMATORS_CEILING = 3000
 
-# XGBoost hyperparameters. learning_rate/max_depth were found by `--tune`
-# (RandomizedSearchCV, PR-AUC, 3-fold CV; see src/models/tuning.py) after
-# fixing a bug where the search didn't account for early stopping — see
-# the README's "Hyperparameter search" section for the before/after and
-# confidence intervals. The one-off analysis scripts (scripts/run_ablation.py,
-# scripts/run_temporal_split_comparison.py) import this directly rather than
-# duplicating the literals, so they can't silently drift from production if
-# these are ever retuned.
+# XGBoost hyperparameters. learning_rate/max_depth come from `--tune`
+# (random search, PR-AUC, 3-fold CV on the training split with SMOTE and
+# early stopping inside each fold; see src/models/tuning.py and
+# artifacts/tuning_results.json). The one-off analysis scripts
+# (scripts/run_ablation.py, scripts/run_temporal_split_comparison.py)
+# import this directly rather than duplicating the literals, so they can't
+# silently drift from production if these are ever retuned.
 PRODUCTION_MODEL_PARAMS = {
     "n_estimators": N_ESTIMATORS_CEILING,
     "learning_rate": 0.2,

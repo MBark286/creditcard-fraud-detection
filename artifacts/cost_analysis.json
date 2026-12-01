@@ -1,23 +1,23 @@
 {
-  "f1_optimal_threshold": 0.9978662133216858,
+  "f1_optimal_threshold": 0.9765523076057434,
   "scenarios": {
     "low ($5)": {
       "fp_cost": 5.0,
-      "cost_optimal_threshold": 0.9095477386934674,
-      "total_cost_at_cost_optimal": 2886.29,
-      "total_cost_at_f1_threshold": 3277.35
+      "cost_optimal_threshold": 0.2964824120603015,
+      "total_cost_at_cost_optimal": 3436.56,
+      "total_cost_at_f1_threshold": 5539.999999999999
     },
     "medium ($25)": {
       "fp_cost": 25.0,
-      "cost_optimal_threshold": 0.9095477386934674,
-      "total_cost_at_cost_optimal": 3126.29,
-      "total_cost_at_f1_threshold": 3337.35
+      "cost_optimal_threshold": 0.964824120603015,
+      "total_cost_at_cost_optimal": 4704.62,
+      "total_cost_at_f1_threshold": 5679.999999999999
     },
     "high ($100)": {
       "fp_cost": 100.0,
-      "cost_optimal_threshold": 0.9095477386934674,
-      "total_cost_at_cost_optimal": 4026.29,
-      "total_cost_at_f1_threshold": 3562.35
+      "cost_optimal_threshold": 0.964824120603015,
+      "total_cost_at_cost_optimal": 5454.62,
+      "total_cost_at_f1_threshold": 6204.999999999999
     }
   }
 }

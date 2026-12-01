@@ -74,7 +74,7 @@ class SmartSyntheticGenerator:
     rarely lines up on every signal at once the way a real one does.
     Measured on 20,000 freshly generated rows at a 10% fraud rate
     (committed artifacts, real threshold): the production model flags
-    31.8% of the generated fraud rows, well below its 75.5% recall on
+    41.9% of the generated fraud rows, well below its 71.6% recall on
     the real test split. An earlier version of this generator reported
     91.9% here by hand-picking four columns' fraud means to be more
     extreme than their real values (V14 at -10 against a real -6.97,
@@ -96,6 +96,14 @@ class SmartSyntheticGenerator:
         """
         self.rng = np.random.RandomState(random_state)
         logger.debug(f"Initialized SyntheticGenerator with seed {random_state}")
+
+    @staticmethod
+    def fraud_count(n_samples: int, fraud_rate: float) -> int:
+        """
+        Number of fraud rows for a request. Rounded, not truncated: with
+        int(), float error turns e.g. 100 * 0.29 = 28.999... into 28.
+        """
+        return round(n_samples * fraud_rate)
 
     def generate_normal(self, n: int) -> tuple[np.ndarray, np.ndarray]:
         """
@@ -184,7 +192,7 @@ class SmartSyntheticGenerator:
         if n_samples < 1:
             raise ValueError(f"n_samples must be >= 1, got {n_samples}")
 
-        n_fraud = int(n_samples * fraud_rate)
+        n_fraud = self.fraud_count(n_samples, fraud_rate)
         n_normal = n_samples - n_fraud
 
         X_normal, y_normal = self.generate_normal(n_normal)
@@ -221,7 +229,7 @@ class SmartSyntheticGenerator:
         cols = [f"V{i}" for i in range(1, 29)] + ["Amount"]
         df = pd.DataFrame(X, columns=cols)
 
-        n_fraud = int(n_samples * fraud_rate)
+        n_fraud = self.fraud_count(n_samples, fraud_rate)
         logger.success(f"Generated {len(df)} transactions "
                        f"(fraud: {n_fraud}, normal: {n_samples - n_fraud})")
         return df

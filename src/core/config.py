@@ -44,13 +44,11 @@ class Settings(BaseSettings):
     INFERENCE_BACKEND: Literal["onnx", "pickle"] = "onnx"
 
     # ===== MODEL SETTINGS =====
-    DEFAULT_THRESHOLD: float = 0.42
     # Risk bands are relative to the model's decision threshold (loaded from
     # metrics.json at startup), not an absolute score — the F1-optimal
     # threshold shifts with training data/hyperparameters and can land
     # anywhere in (0, 1), so a fixed cutoff like 0.80 would silently break.
     MEDIUM_RISK_RATIO: float = 0.5  # score >= threshold * this ratio => MEDIUM
-    N_FEATURES: int = 29  # Expected number of input features
 
     # ===== API SETTINGS =====
     API_HOST: str = "0.0.0.0"
@@ -64,7 +62,7 @@ class Settings(BaseSettings):
     CORS_ORIGINS: list[str] = ["*"]
 
     # ===== SYNTHETIC DATA GENERATION =====
-    # The actual bounds (10-100,000 samples, 0.1-100% fraud rate) live in
+    # The actual bounds (10-20,000 samples, 0.1-100% fraud rate) live in
     # GenerateRequest (src/api/schemas.py) - real Field constraints, not
     # settings nothing reads.
     RANDOM_STATE: int = 42
